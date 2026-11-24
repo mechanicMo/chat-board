@@ -104,6 +104,13 @@ private func groupNamed(_ layout: BoardLayout, _ name: String) -> ProjectGroup? 
         #expect(layout.filedAs["c"] == "[work] orchard - new task")
     }
 
+    // Capture renames a chat "cap [tag] project - task"; it must stay in its project's group (Mo, 2026-11-24).
+    @Test func aCaptureMarkerKeepsTheChatInItsGroup() throws {
+        let start = AutoFile.update(BoardLayout(), chats: [chat("a", "[BBM] garden - one"), chat("b", "[BBM] garden - two")])
+        let renamed = AutoFile.update(start, chats: [chat("a", "cap [BBM] garden - one"), chat("b", "[BBM] garden - two")])
+        #expect(try #require(groupNamed(renamed, "garden")).chats == ["a", "b"])
+    }
+
     @Test func anAutoGroupBelowTwoChatsDissolvesInPlace() throws {
         let start = AutoFile.update(BoardLayout(), chats: [chat("a", "[work] orchard - a"), chat("b", "[work] orchard - b")])
         #expect(start.groups.count == 1)
