@@ -32,6 +32,15 @@ private func freshRecords() -> [[String: Any]] {
     return records
 }
 
+// The last 256 KB of Claude's main.log: enough to hold its latest "setFocusedSession" line.
+private func claudeLogTail() -> String {
+    guard let handle = FileHandle(forReadingAtPath: home + "/Library/Logs/Claude/main.log") else { return "" }
+    defer { try? handle.close() }
+    let end = (try? handle.seekToEnd()) ?? 0
+    try? handle.seek(toOffset: end > 262_144 ? end - 262_144 : 0)
+    return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+}
+
 private func mtime(_ path: String) -> Double {
     let attributes = try? FileManager.default.attributesOfItem(atPath: path)
     return (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -567,7 +576,7 @@ final class BoardModel: ObservableObject {
             title: chat.title, reply: reply,
             openChat: { [weak self] in self?.open(chat) },
             isStillOffered: { stillOffered(button, row: json(rowPath)) },
-            isOpen: { isFrontChat(chat.localId, records: freshRecords()) },
+            isOpen: { isFrontChat(chat.localId, records: freshRecords(), logTail: claudeLogTail()) },
             wasSent: { at in
                 guard let row = json(rowPath) else { return false }
                 return number(row["userAt"]) >= at - 2000

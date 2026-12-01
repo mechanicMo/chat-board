@@ -195,9 +195,27 @@ public func rowButtons(_ row: [String: Any]?, now: Double = Date().timeIntervalS
 
 // Whether `localId` is the chat open in Claude: Claude stamps lastFocusedAt on a chat's record when it is brought to
 // the front, so the open one carries the newest stamp. Read from the records on disk at the moment of asking.
-public func isFrontChat(_ localId: String, records: [[String: Any]]) -> Bool {
+// A chat started from the phone has no record (see PhoneChats.swift), so nothing stamps lastFocusedAt for it
+// (2026-12-01: its go-ahead always failed "Claude didn't open"). For those, `logTail` (the end of Claude's main.log)
+// decides: the last "setFocusedSession: sessionId=<id>" line names the chat in front.
+public func isFrontChat(_ localId: String, records: [[String: Any]], logTail: String = "") -> Bool {
+    if !records.contains(where: { $0["sessionId"] as? String == localId }) {
+        return lastFocusedInLog(logTail) == localId
+    }
     guard let front = records.max(by: { number($0["lastFocusedAt"]) < number($1["lastFocusedAt"]) }) else { return false }
-    return front["sessionId"] as? String == localId
+    guard front["sessionId"] as? String == localId else { return false }
+    // A phone chat in front stamps no record, so a desktop chat's old stamp can still look newest. When the log has a
+    // focus line, it has to agree, or a go-ahead could type into the phone chat Mo is looking at.
+    return !logTail.contains(focusMarker) || lastFocusedInLog(logTail) == localId
+}
+
+private let focusMarker = "LocalSessions.setFocusedSession: sessionId="
+
+// The chat Claude last brought to the front, from its main.log text; nil when the last focus was none ("null").
+public func lastFocusedInLog(_ text: String) -> String? {
+    guard let range = text.range(of: focusMarker, options: .backwards) else { return nil }
+    let id = text[range.upperBound...].prefix { !$0.isWhitespace }
+    return id.isEmpty || id == "null" ? nil : String(id)
 }
 
 // Whether the chat still offers this exact button: same go-ahead, from the same report, nothing written since.

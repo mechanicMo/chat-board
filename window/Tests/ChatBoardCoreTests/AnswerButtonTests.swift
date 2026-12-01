@@ -123,6 +123,52 @@ import Testing
         #expect(!isFrontChat("local_a", records: []))
     }
 
+    // 2026-12-01: a phone chat has no record, so its go-ahead waited for a lastFocusedAt that never comes.
+    // Lines copied in shape from Claude's main.log.
+    @Test func aPhoneChatIsOpenWhenClaudesLogLastFocusedIt() {
+        let log = """
+        2026-12-01 13:28:59 [info] [CCD] LocalSessions.setFocusedSession: sessionId=local_a
+        2026-12-01 13:29:54 [info] [CCD] LocalSessions.setFocusedSession: sessionId=session_phone
+        2026-12-01 13:29:54 [info] handoff: publishing session_phone
+        """
+        #expect(isFrontChat("session_phone", records: records, logTail: log))
+        #expect(!isFrontChat("session_other", records: records, logTail: log))
+        // A chat with a record still goes by its record, never the log.
+        #expect(!isFrontChat("local_a", records: records, logTail: log))
+        #expect(!isFrontChat("session_phone", records: records, logTail: log + "\nLocalSessions.setFocusedSession: sessionId=local_b"))
+        #expect(!isFrontChat("session_phone", records: records, logTail: log + "\nLocalSessions.setFocusedSession: sessionId=null"))
+        #expect(!isFrontChat("session_phone", records: records))
+    }
+
+    // Verbatim from Claude's main.log during Mo's failed clicks (2026-12-01).
+    @Test func theRealLogFromTheFailedClicksNamesThePhoneChat() {
+        let phone = "session_01NuRnG2QY6WrWC7YeeTett6"
+        let atClick = """
+        2026-12-01 13:30:18 [info] [CCD] LocalSessions.setFocusedSession: sessionId=session_01NuRnG4uPzbe6CpFENfV6d2
+        2026-12-01 13:30:48 [info] [CCD] LocalSessions.setFocusedSession: sessionId=null
+        2026-12-01 13:30:48 [info] [CCD] LocalSessions.setFocusedSession: sessionId=session_01NuRnG2QY6WrWC7YeeTett6
+        2026-12-01 13:30:48 [info] handoff: publishing session_01NuRnG2QY6WrWC7YeeTett6
+        """
+        #expect(lastFocusedInLog(atClick) == phone)
+        #expect(isFrontChat(phone, records: records, logTail: atClick))
+        let after = atClick + """
+
+        2026-12-01 13:31:53 [info] [CCD] LocalSessions.setFocusedSession: sessionId=null
+        2026-12-01 13:31:53 [info] [CCD] LocalSessions.setFocusedSession: sessionId=local_468c1d48-9a0f-4b4c-bdb0-023f22c7d87d
+        """
+        #expect(!isFrontChat(phone, records: records, logTail: after))
+    }
+
+    // A desktop chat whose record holds the newest stamp is not in front while the log says a phone chat is.
+    @Test func aDesktopChatIsNotOpenWhileTheLogSaysAPhoneChatIs() {
+        let phoneInFront = "2026-12-01 13:39:17 [info] [CCD] LocalSessions.setFocusedSession: sessionId=session_phone"
+        #expect(!isFrontChat("local_b", records: records, logTail: phoneInFront))
+        #expect(isFrontChat("local_b", records: records, logTail: phoneInFront + "\n2026-12-01 13:40:00 [info] [CCD] LocalSessions.setFocusedSession: sessionId=local_b"))
+        #expect(!isFrontChat("local_b", records: records, logTail: phoneInFront + "\n2026-12-01 13:40:00 [info] [CCD] LocalSessions.setFocusedSession: sessionId=null"))
+        // No focus line in the tail (log just rolled over): the records decide, as before.
+        #expect(isFrontChat("local_b", records: records, logTail: "2026-12-01 13:40:00 [info] something else"))
+    }
+
     @Test func aButtonIsStillGoodOnlyWhileTheChatSaysTheSame() {
         let verdict: [String: Any] = ["isDone": false, "left": "l", "purpose": "p", "at": 20.0, "goAhead": "merge it"]
         let row: [String: Any] = ["phase": "idle", "userAt": 10.0, "verdict": verdict]
