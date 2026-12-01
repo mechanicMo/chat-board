@@ -333,6 +333,34 @@ const markAsked = ($: EngineInterface, tool?: string) =>
     current.pending && (!tool || current.pending.tool === tool) ? { ...current, pending: { ...current.pending, asked: true } } : current,
   ).catch(() => {})
 
+// The status tool. Registered at chat start, and again after every turn: a chat started from the phone (Claude's
+// Remote sessions) can lose a mod's tools partway through while its hooks keep running (Mo, 2026-11-30: three
+// phone chats dropped chat-hud between turns, so they stopped reporting and the board fell back to "Replied at").
+// A name registered again is replaced, so this is safe to repeat.
+const registerStatusTool = ($: EngineInterface) =>
+  $.tool.register({
+    name: STATUS_TOOL,
+    description: "Report whether this chat's purpose is done, so the user knows if they can close it. Call once at the end of every main-conversation turn.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        is_done: { type: 'boolean', description: "True only if this chat's purpose is complete and it could be closed now with nothing lost." },
+        left: { type: 'string', description: 'If not done, what still has to happen and who does it. If done, what was finished. One short sentence.' },
+        purpose: { type: 'string', description: 'Why this chat exists, in one short sentence.' },
+        go_ahead: {
+          type: 'string',
+          description: "Only when the one thing left is the user's OK for you to do one named step in this chat: that step in 1-5 words (e.g. 'merge the branch', 'send the draft'). Leave it out otherwise.",
+        },
+        background: {
+          type: 'string',
+          description: 'Only when you left work running in the background that will wake this chat when it ends (a background command, subagent or workflow): what it is, in 2-6 words. Leave it out otherwise.',
+        },
+      },
+      required: ['is_done', 'left', 'purpose'],
+    },
+    isDeferred: false,
+  })
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const ran = await next(e)
@@ -348,28 +376,7 @@ export const register: Register = on => {
     if (saved) await update($, row, () => saved)
     const chat = await readChatRecord($)
     if (chat) await saveRow($, current => ({ ...current, ...chat }))
-    await $.tool.register({
-      name: STATUS_TOOL,
-      description: "Report whether this chat's purpose is done, so the user knows if they can close it. Call once at the end of every main-conversation turn.",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          is_done: { type: 'boolean', description: "True only if this chat's purpose is complete and it could be closed now with nothing lost." },
-          left: { type: 'string', description: 'If not done, what still has to happen and who does it. If done, what was finished. One short sentence.' },
-          purpose: { type: 'string', description: 'Why this chat exists, in one short sentence.' },
-          go_ahead: {
-            type: 'string',
-            description: "Only when the one thing left is the user's OK for you to do one named step in this chat: that step in 1-5 words (e.g. 'merge the branch', 'send the draft'). Leave it out otherwise.",
-          },
-          background: {
-            type: 'string',
-            description: 'Only when you left work running in the background that will wake this chat when it ends (a background command, subagent or workflow): what it is, in 2-6 words. Leave it out otherwise.',
-          },
-        },
-        required: ['is_done', 'left', 'purpose'],
-      },
-      isDeferred: false,
-    })
+    await registerStatusTool($)
     // Archive and detach requests from the Chat Board window, checked on local disk only.
     $.clock.every(5000, () => handleRequests($))
 
@@ -399,6 +406,8 @@ export const register: Register = on => {
         repliedAt: now,
         textQuestion: e.isAborted ? current.textQuestion : text ? { text, at: now } : null,
       }))
+      // Back for the next turn if the engine dropped it (see registerStatusTool).
+      if (!(await isPrivate($))) await registerStatusTool($).catch(() => {})
     }
     return ran
   })

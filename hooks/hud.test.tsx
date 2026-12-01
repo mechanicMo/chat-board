@@ -179,6 +179,26 @@ test('a finished turn never calls the model by itself', async ($, on) => {
   expect(calls.length).toBe(0)
 })
 
+test('the status tool is registered again after every turn, so a chat that lost it mid-session gets it back', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { tools } = engine(on, answered)
+
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  expect(tools.filter(name => name === 'chat_status').length).toBe(1)
+  await $.turn.start(message as any)
+  await $.turn.complete(finish as any)
+  expect(tools.filter(name => name === 'chat_status').length).toBe(2)
+})
+
+test('a subagent turn never registers the status tool again', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { tools } = engine(on, answered)
+
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  await $.turn.complete({ ...finish, agentId: 'sub' } as any)
+  expect(tools.filter(name => name === 'chat_status').length).toBe(1)
+})
+
 test('a question in the chat\'s end-of-turn box shows Question for you, for free', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
   const { calls } = engine(on, answered)
