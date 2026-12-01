@@ -812,7 +812,8 @@ struct PhoneChatReader {
         for id in candidates.keys {
             guard let path = transcript(id, now: now) else { continue }
             let seen = read(path)
-            if let record = PhoneChats.record(cliSessionId: id, seen: seen, live: live, lastActivityAt: mtimeMs(path)) {
+            if let record = PhoneChats.record(cliSessionId: id, seen: seen, live: live, lastActivityAt: mtimeMs(path),
+                                              server: rows[id]?["server"] as? [String: Any]) {
                 out.append(record)
             }
         }

@@ -823,8 +823,56 @@ test('a detach request names the chats by session id too, so a chat that hasn\'t
   await clock.advance(6000)
   await clock.settle()
 
-  expect(calls.length).toBe(2)
+  // A chat with no record also asks the server about itself (get_session); only detach calls count here.
+  expect(calls.filter(one => one.includes('detach_session')).length).toBe(2)
   expect(calls.some(one => one.includes('"session_id":"self"'))).toBe(true)
   expect(calls.some(one => one.includes('"session_id":"local_kid"'))).toBe(true)
   expect(files.get('/Users/alex/.claude/chat-hud/requests/detach-local_other.result.json')).toBeUndefined()
+})
+
+// 2026-12-01: a phone chat has no app record, so the board showed "Untitled chat" for a chat the server had named.
+test('a chat with no app record saves its own name from the server after each turn', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { files } = engine(on, answered, '/Users/alex/projects', 99)
+  const asked: string[] = []
+  let title = "Let's talk about my LinkedIn employee"
+  on('mcp.call', (_: unknown, e: any) => {
+    asked.push(JSON.stringify(e))
+    return { value: { content: [{ type: 'text', text: JSON.stringify({ ccr: { id: 'session_01AbC', title, session_status: 'SESSION_STATUS_RUNNING' } }) }] } }
+  })
+  const row = () => JSON.parse(files.get('/Users/alex/.claude/chat-hud/rows/session-a.json')!.text)
+
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  expect(asked[0]).toContain('claude-code-remote')
+  expect(asked[0]).toContain('get_session')
+  expect(row().server).toMatchObject({ id: 'session_01AbC', title: "Let's talk about my LinkedIn employee" })
+
+  title = '[BBM] linkedin employee - fix drafts'
+  await $.turn.start(message as any)
+  await $.turn.complete(finish as any)
+  expect(row().server.title).toBe('[BBM] linkedin employee - fix drafts')
+})
+
+test('a chat with an app record never asks the server about itself', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  engine(on, answered)
+  const asked: string[] = []
+  on('mcp.call', (_: unknown, e: any) => {
+    asked.push(JSON.stringify(e))
+    return { value: { content: [] } }
+  })
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  await $.turn.start(message as any)
+  await $.turn.complete(finish as any)
+  expect(asked.filter(call => call.includes('get_session')).length).toBe(0)
+})
+
+test('a refused server lookup leaves its reason on the row instead of failing silently', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { files } = engine(on, answered, '/Users/alex/projects', 99)
+  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: 'Not run: in auto mode' }], isError: true } }))
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  const row = JSON.parse(files.get('/Users/alex/.claude/chat-hud/rows/session-a.json')!.text)
+  expect(row.serverError.text).toContain('Not run: in auto mode')
+  expect(row.server).toBeUndefined()
 })
