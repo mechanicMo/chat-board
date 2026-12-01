@@ -38,6 +38,9 @@ export type HudRow = {
   // Work the chat left running when its turn ended (a background shell, subagent, workflow, monitor), from the
   // engine's own list at Stop. Each item wakes the chat when it ends. `at` is when the list was read.
   background?: { items: { type: string; label: string }[]; at: number } | null
+  // A phone chat's own id and name, from the server (get_session with no id). Phone chats have no app record.
+  server?: { id: string; title: string; at: number } | null
+  serverError?: { text: string; at: number } | null   // why the last get_session gave no name
 }
 
 // One button in the end-of-turn box: an app action (commit, create_pr, ...) or a reply that sends its label.

@@ -327,6 +327,46 @@ const handleRequests = async ($: EngineInterface) => {
   }
 }
 
+// A phone chat has no app record, so the board can't see its name unless the chat renamed itself in its transcript
+// (Mo, 2026-12-01: "Untitled chat" for a chat the server calls "Let's talk about my LinkedIn employee..."). So a chat
+// with no record asks the server about itself (get_session with no id describes the caller) and saves the answer.
+// Only phone chats have the claude-code-remote server; anywhere else the call fails once and is never tried again.
+const hasNoServer = new Set<string>()   // by session id
+type ServerSelf = { id: string; title: string } | { error: string }
+const fetchServerSelf = async ($: EngineInterface): Promise<ServerSelf | null> => {
+  const sessionId = await $.session.id()
+  if (hasNoServer.has(sessionId)) return null
+  try {
+    const answer = await $.mcp.call('claude-code-remote', 'get_session', {})
+    const texts = (answer.content ?? []).map(block =>
+      block && typeof block === 'object' && 'text' in block ? String((block as { text: unknown }).text) : '',
+    )
+    if (answer.isError) return { error: texts.join(' ').trim().slice(0, 200) || 'get_session answered with an error' }
+    for (const text of texts) {
+      try {
+        const ccr = JSON.parse(text)?.ccr
+        if (typeof ccr?.id === 'string' && ccr.id.startsWith('session_') && typeof ccr.title === 'string' && ccr.title.trim() !== '') {
+          return { id: ccr.id, title: ccr.title.trim() }
+        }
+      } catch {}
+    }
+    return { error: 'get_session answer had no ccr: ' + texts.join(' ').slice(0, 160) }
+  } catch (failure) {
+    hasNoServer.add(sessionId)
+    return { error: String(failure).slice(0, 200) }
+  }
+}
+
+// The answer, or why there is none, goes on the row: a silent failure here looked exactly like old code still running.
+const saveServerSelf = async ($: EngineInterface) => {
+  const self = await fetchServerSelf($)
+  if (!self) return
+  const at = await $.clock.now()
+  await saveRow($, current =>
+    'error' in self ? { ...current, serverError: { text: self.error, at } } : { ...current, server: { ...self, at }, serverError: null },
+  )
+}
+
 // Mark the running main-loop call (the named tool's, when given) as waiting for the person's OK.
 const markAsked = ($: EngineInterface, tool?: string) =>
   saveRow($, current =>
@@ -376,6 +416,7 @@ export const register: Register = on => {
     if (saved) await update($, row, () => saved)
     const chat = await readChatRecord($)
     if (chat) await saveRow($, current => ({ ...current, ...chat }))
+    else await saveServerSelf($).catch(() => {})
     await registerStatusTool($)
     // Archive and detach requests from the Chat Board window, checked on local disk only.
     $.clock.every(5000, () => handleRequests($))
@@ -406,6 +447,7 @@ export const register: Register = on => {
         repliedAt: now,
         textQuestion: e.isAborted ? current.textQuestion : text ? { text, at: now } : null,
       }))
+      if (!chat) await saveServerSelf($).catch(() => {})
       // Back for the next turn if the engine dropped it (see registerStatusTool).
       if (!(await isPrivate($))) await registerStatusTool($).catch(() => {})
     }
