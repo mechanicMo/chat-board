@@ -48,6 +48,8 @@ public enum Drop {
         }
 
         if case .section = node { return place(in: .top) }
+        // A pinned chat goes only between other pinned chats, wherever the pointer is.
+        if mine?.container == .pinned { return place(in: .pinned) }
 
         guard let under = others.filter({ $0.frame.contains(point) })
                 .min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
@@ -59,6 +61,8 @@ public enum Drop {
             return place(in: .top)
         }
         if case .section(let id) = under.node { return place(in: .section(id)) }
+        // Anything else dragged over the pinned chats goes to the top of the rest of the board, right below them.
+        if under.container == .pinned { return place(in: .top) }
 
         let ratio = (point.y - under.frame.minY) / max(under.frame.height, 1)
         let isChat = { if case .chat = node { return true } else { return false } }()

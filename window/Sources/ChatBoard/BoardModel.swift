@@ -193,6 +193,7 @@ final class BoardModel: ObservableObject {
             switch top {
             case .section(let block): block.entries
             case .entry(let entry): [entry]
+            case .pinned(let entries): entries
             }
         }.compactMap { if case .group(let card) = $0 { card } else { nil } }
     }
@@ -234,6 +235,14 @@ final class BoardModel: ObservableObject {
     func toggleFamily(_ parentId: String) {
         let count = Tree.children(of: chats)[chats.first { $0.id == parentId }?.localId ?? ""]?.count ?? 0
         apply(Moves.toggleFamily(layout, parent: parentId, childCount: count))
+    }
+
+    // Pinned chats sit in their own band at the top of the board (Mo, 2026-12-01).
+    func isPinned(_ chat: Chat) -> Bool { layout.isPinned(chat.id) }
+    func pin(_ chat: Chat) { apply(Moves.pin(layout, chat.id)) }
+    // Unpinned, a chat is filed again at once like a new chat: its project's card, else just below the pinned chats.
+    func unpin(_ chat: Chat) {
+        apply(AutoFile.update(Moves.unpin(layout, chat.id), chats: chats, priorOrder: readOrder()))
     }
 
     func move(_ node: Node, to container: Container, before: Node?) {
@@ -358,6 +367,7 @@ final class BoardModel: ObservableObject {
             switch top {
             case .section(let block): return block.collapsed ? [] : block.entries.flatMap(rows)
             case .entry(let entry): return rows(entry)
+            case .pinned(let entries): return entries.flatMap(rows)
             }
         }
     }

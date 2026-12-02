@@ -21,8 +21,11 @@ public enum Moves {
         case .top: break
         case .section(let id): guard layout.sections[id] != nil else { return start }
         case .group(let id): guard layout.groups[id] != nil else { return start }
+        case .pinned: break
         }
         if before == node { return start }
+        // Pinned chats move only among pinned chats, and nothing joins them by a move: pinning is its own action.
+        if (start.container(of: node) == .pinned) != (destination == .pinned) { return start }
         layout.remove(node)
         layout.insert(node, into: destination, before: before)
         switch node {
@@ -34,10 +37,32 @@ public enum Moves {
         return layout
     }
 
+    // Pins a chat: it leaves its project or spot and goes to the bottom of the pinned chats, just above the rest.
+    public static func pin(_ start: BoardLayout, _ chat: String) -> BoardLayout {
+        guard !start.isPinned(chat) else { return start }
+        var layout = start
+        layout.remove(.chat(chat))
+        layout.pinned.append(chat)
+        return layout
+    }
+
+    // Unpins a chat. It is left unplaced, so the next AutoFile pass files it like a new chat: the top of its project's
+    // card, else the top of the board, right under the pinned chats.
+    public static func unpin(_ start: BoardLayout, _ chat: String) -> BoardLayout {
+        guard start.isPinned(chat) else { return start }
+        var layout = start
+        layout.pinned.removeAll { $0 == chat }
+        layout.filedAs[chat] = nil
+        // Reordering among the pins marks a chat hand-placed; unpinned, it files and groups on its own again.
+        layout.manual.remove(chat)
+        return layout
+    }
+
     // Dropping one loose chat onto another: both go into a new group where the target was.
     public static func makeGroup(_ start: BoardLayout, dropping: String, onto: String, name: String) -> BoardLayout {
         guard dropping != onto, let place = start.container(of: .chat(onto)) else { return start }
         if case .group = place { return start }
+        if place == .pinned || start.isPinned(dropping) { return start }
         var layout = start
         let id = "g-" + UUID().uuidString.lowercased()
         layout.insert(.group(id), into: place, before: .chat(onto))

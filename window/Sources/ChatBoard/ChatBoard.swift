@@ -30,6 +30,8 @@ struct ChatRow: View {
     var buttons: [AnswerButton] = []
     // While Cmd is held, the number that opens this chat (Cmd+1 to Cmd+9), shown in place of the time.
     var shortcut: Int? = nil
+    // Pinned to the top of the board: a pin under the time.
+    var isPinned = false
     @State private var isHovered = false
 
     var body: some View {
@@ -94,10 +96,20 @@ struct ChatRow: View {
                             }
                         }
                         .frame(height: 19 * scale)   // one title line tall, so the time lines up with the title
-                        if chat.isPhone {
-                            Image(systemName: "iphone")
-                                .font(.system(size: 12 * scale))
-                                .help("Started from your phone")
+                        if chat.isPhone || isPinned {
+                            HStack(spacing: 4 * scale) {
+                                if isPinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 11 * scale))
+                                        .rotationEffect(.degrees(45))
+                                        .help("Pinned")
+                                }
+                                if chat.isPhone {
+                                    Image(systemName: "iphone")
+                                        .font(.system(size: 12 * scale))
+                                        .help("Started from your phone")
+                                }
+                            }
                         }
                     }
                     .foregroundStyle(isCurrent ? Color.white.opacity(0.85) : .secondary)
@@ -360,7 +372,8 @@ struct BoardView: View {
                 editText: board.editingId == chat.id ? $board.editText : nil,
                 onCommit: { board.commitRename() }, onCancel: { board.cancelRename() },
                 buttons: isLow || board.editingId == chat.id ? [] : chat.buttons,
-                shortcut: board.shortcutNumbers[chat.id])
+                shortcut: board.shortcutNumbers[chat.id],
+                isPinned: chat.depth == 0 && board.isPinned(chat))
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
                 Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
@@ -368,7 +381,14 @@ struct BoardView: View {
             .id(chat.id)
             .contextMenu {
                 Button("Open") { board.open(chat) }
-                if chat.depth == 0 { MoveToMenu(board: board, node: .chat(chat.id)) }
+                if chat.depth == 0 {
+                    if board.isPinned(chat) {
+                        Button("Unpin") { board.unpin(chat) }
+                    } else {
+                        Button("Pin to top") { board.pin(chat) }
+                        MoveToMenu(board: board, node: .chat(chat.id))
+                    }
+                }
                 PriorityMenu(board: board, node: .chat(chat.id))
                 Button("Rename chat") { board.startRename(chat) }
                 if chat.depth > 0 { Button("Detach to top level") { board.detach(chat) } }
@@ -381,7 +401,7 @@ struct BoardView: View {
     private func entryView(_ entry: Tree.Entry, in container: Container) -> some View {
         switch entry {
         case .chat(let chat, let children):
-            let inSection = container != .top
+            let inSection = container != .top && container != .pinned
             if children.isEmpty {
                 draggable(row(chat, title: inSection ? untaggedTitle(chat) : nil), .chat(chat.id), in: container)
             } else {
@@ -416,13 +436,6 @@ struct BoardView: View {
         }
     }
 
-    private static func node(_ top: Tree.TopEntry) -> Node {
-        switch top {
-        case .section(let block): .section(block.id)
-        case .entry(let entry): node(entry)
-        }
-    }
-
     // The whole board: sections with their cards and loose chats, and loose chats outside every section.
     @ViewBuilder
     private var home: some View {
@@ -445,6 +458,18 @@ struct BoardView: View {
                 .modifier(Dragged(view: self, node: .section(block.id)))
             case .entry(let entry):
                 entryView(entry, in: .top)
+            case .pinned(let entries):
+                // The pinned chats share one faint panel with a line under it, so where they end is plain at a glance.
+                VStack(spacing: 2) {
+                    ForEach(entries, id: \.key) { entry in
+                        entryView(entry, in: .pinned)
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+                .padding(.bottom, 4)
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.horizontal, 6) }
+                .padding(.bottom, 4)
             }
         }
     }
