@@ -25,7 +25,8 @@ public enum AutoFile {
 
         // A renamed chat that was auto-filed is filed again, but only when its project changed. Titles change
         // with every new task, and a new task in the same project must not make the chat jump.
-        for chat in roots where !layout.manual.contains(chat.id) {
+        // Pinned chats stay pinned whatever they are renamed to.
+        for chat in roots where !layout.manual.contains(chat.id) && !layout.isPinned(chat.id) {
             guard let filed = layout.filedAs[chat.id], filed != chat.title else { continue }
             if place(TitleParse.parse(filed)) != place(TitleParse.parse(chat.title)) {
                 layout.remove(.chat(chat.id))
@@ -49,7 +50,7 @@ public enum AutoFile {
             layout.insert(.chat(chat.id), into: home(for: chat, in: &layout), at: 0)
             layout.filedAs[chat.id] = chat.title
         }
-        for chat in roots where layout.filedAs[chat.id] == nil && !layout.manual.contains(chat.id) {
+        for chat in roots where layout.filedAs[chat.id] == nil && !layout.manual.contains(chat.id) && !layout.isPinned(chat.id) {
             layout.filedAs[chat.id] = chat.title
         }
 

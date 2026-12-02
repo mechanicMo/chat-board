@@ -339,6 +339,7 @@ extension Tree.TopEntry {
         switch self {
         case .section(let block): "section:" + block.id
         case .entry(let entry): entry.key
+        case .pinned: "pinned"
         }
     }
 }
