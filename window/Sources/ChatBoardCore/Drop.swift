@@ -48,8 +48,18 @@ public enum Drop {
         }
 
         if case .section = node { return place(in: .top) }
-        // A pinned item goes only between other pinned items, wherever the pointer is.
-        if mine?.container == .pinned { return place(in: .pinned) }
+        // A pinned item goes only between other pinned items, wherever the pointer is, except that a pinned chat
+        // dropped on the middle of another pinned chat makes a pinned group with it, and on a pinned card joins it.
+        if mine?.container == .pinned {
+            if case .chat = node,
+               let under = others.filter({ $0.container == .pinned && $0.frame.contains(point) })
+                   .min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+                let ratio = (point.y - under.frame.minY) / max(under.frame.height, 1)
+                if case .chat(let id) = under.node, (0.3...0.7).contains(ratio) { return .combine(id) }
+                if case .group(let id) = under.node, (0.25...0.75).contains(ratio) { return .into(id) }
+            }
+            return place(in: .pinned)
+        }
 
         guard let under = others.filter({ $0.frame.contains(point) })
                 .min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {

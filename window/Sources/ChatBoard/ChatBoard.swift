@@ -384,6 +384,13 @@ struct BoardView: View {
                 if chat.depth == 0 {
                     if board.isPinned(chat) {
                         Button("Unpin") { board.unpin(chat) }
+                        if !board.groupPartners(chat.id).isEmpty {
+                            Menu("New group with") {
+                                ForEach(board.groupPartners(chat.id)) { other in
+                                    Button(untaggedTitle(other)) { board.makeGroup(chat.id, with: other.id) }
+                                }
+                            }
+                        }
                     } else {
                         Button("Pin to top") { board.pin(chat) }
                         MoveToMenu(board: board, node: .chat(chat.id))

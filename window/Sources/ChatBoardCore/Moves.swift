@@ -24,8 +24,17 @@ public enum Moves {
         case .pinned: break
         }
         if before == node { return start }
-        // Pinned items move only among pinned items, and nothing joins them by a move: pinning is its own action.
-        if (start.container(of: node) == .pinned) != (destination == .pinned) { return start }
+        // Pinned items move only among pinned items or into a pinned card, and nothing joins the pinned band by a
+        // move: pinning is its own action. Any chat can still join a pinned card.
+        if start.container(of: node) == .pinned {
+            let staysPinned: Bool
+            switch destination {
+            case .pinned: staysPinned = true
+            case .group(let id): staysPinned = start.isPinned(group: id)
+            default: staysPinned = false
+            }
+            if !staysPinned { return start }
+        } else if destination == .pinned { return start }
         layout.remove(node)
         layout.insert(node, into: destination, before: before)
         switch node {
@@ -78,11 +87,12 @@ public enum Moves {
         return layout
     }
 
-    // Dropping one loose chat onto another: both go into a new group where the target was.
+    // Dropping one loose chat onto another: both go into a new group where the target was. Two pinned chats make a
+    // pinned group (Mo, 2026-12-10); a pinned and an unpinned chat never combine.
     public static func makeGroup(_ start: BoardLayout, dropping: String, onto: String, name: String) -> BoardLayout {
         guard dropping != onto, let place = start.container(of: .chat(onto)) else { return start }
         if case .group = place { return start }
-        if place == .pinned || start.isPinned(dropping) { return start }
+        if (place == .pinned) != start.isPinned(dropping) { return start }
         var layout = start
         let id = "g-" + UUID().uuidString.lowercased()
         layout.insert(.group(id), into: place, before: .chat(onto))
