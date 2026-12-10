@@ -11,7 +11,7 @@ public enum Tree {
     public enum TopEntry: Equatable, Sendable {
         case section(SectionBlock)
         case entry(Entry)
-        case pinned([Entry])      // the pinned chats, always first and only when there are any
+        case pinned([Entry])      // the pinned chats and cards, always first and only when there are any
     }
 
     public struct Card: Equatable, Sendable {
@@ -105,7 +105,7 @@ public enum Tree {
             }
         }
 
-        let pinned = layout.pinned.compactMap { entry(.chat($0)) }
+        let pinned = layout.pinned.compactMap(entry)
         let rest: [TopEntry] = layout.top.compactMap { node in
             if case .section(let id) = node {
                 guard let section = layout.sections[id] else { return nil }

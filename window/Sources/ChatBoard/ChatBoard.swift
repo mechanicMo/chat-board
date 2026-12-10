@@ -412,7 +412,8 @@ struct BoardView: View {
             let expanded = board.isExpanded(card.id)
             draggable(
                 GroupCardView(card: card, isUnread: board.isUnread(card), holdsCurrent: board.holdsCurrent(card),
-                              scale: board.priority(of: .group(card.id)).scale, expanded: expanded) {
+                              scale: board.priority(of: .group(card.id)).scale, expanded: expanded,
+                              isPinned: board.isPinned(group: card.id)) {
                     cardRows(card)
                 }
                     .background(reportHit("group:" + card.id))
@@ -421,7 +422,12 @@ struct BoardView: View {
                         Button(expanded ? "Fold here" : "Expand here") { board.toggleExpanded(card.id) }
                         Button("Rename group...") { board.renameGroup(card.id) }
                         Button("Ungroup") { board.ungroup(card.id) }
-                        MoveToMenu(board: board, node: .group(card.id))
+                        if board.isPinned(group: card.id) {
+                            Button("Unpin") { board.unpin(group: card.id) }
+                        } else {
+                            Button("Pin to top") { board.pin(group: card.id) }
+                            MoveToMenu(board: board, node: .group(card.id))
+                        }
                         PriorityMenu(board: board, node: .group(card.id))
                     }
                     .padding(.vertical, 2),
@@ -459,7 +465,7 @@ struct BoardView: View {
             case .entry(let entry):
                 entryView(entry, in: .top)
             case .pinned(let entries):
-                // The pinned chats share one faint panel with a line under it, so where they end is plain at a glance.
+                // The pinned chats and cards share one faint panel with a line under it, so where they end is plain at a glance.
                 VStack(spacing: 2) {
                     ForEach(entries, id: \.key) { entry in
                         entryView(entry, in: .pinned)
