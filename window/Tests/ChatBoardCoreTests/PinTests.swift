@@ -191,4 +191,43 @@ private func chat(_ id: String, _ title: String, activeAt: Double = 0) -> Chat {
         #expect(Drop.target(for: .group("g"), at: CGPoint(x: 10, y: 150), slots: slots) == .place(.pinned, before: nil))
         #expect(Drop.target(for: .group("g"), at: CGPoint(x: 10, y: 5), slots: slots) == .place(.pinned, before: .chat("p")))
     }
+
+    // Two pinned chats group into a pinned card (Mo, 2026-12-10: "I can't group two chats that are already pinned").
+    @Test func twoPinnedChatsMakeAPinnedGroupWhereTheTargetWas() {
+        let start = BoardLayout(top: [.chat("d")], pinned: [.chat("a"), .chat("b"), .chat("c")])
+        let layout = Moves.makeGroup(start, dropping: "c", onto: "a", name: "orchard")
+        guard case .group(let id)? = layout.pinned.first else { Issue.record("no pinned group first: \(layout.pinned)"); return }
+        #expect(layout.pinned == [.group(id), .chat("b")])
+        #expect(layout.groups[id]?.chats == ["a", "c"])
+        #expect(layout.top == [.chat("d")])
+        // A pinned chat with an unpinned one: still refused, either way round.
+        #expect(Moves.makeGroup(start, dropping: "d", onto: "a", name: "x") == start)
+        #expect(Moves.makeGroup(start, dropping: "a", onto: "d", name: "x") == start)
+    }
+
+    @Test func aPinnedChatJoinsAPinnedCardButNoUnpinnedOne() {
+        let start = BoardLayout(top: [.group("h")],
+                                groups: ["g": ProjectGroup(id: "g", name: "g", chats: ["x"]), "h": ProjectGroup(id: "h", name: "h", chats: ["y"])],
+                                pinned: [.chat("p"), .group("g")])
+        let joined = Moves.move(start, .chat("p"), to: .group("g"), before: nil)
+        #expect(joined.pinned == [.group("g")])
+        #expect(joined.groups["g"]?.chats == ["x", "p"])
+        #expect(Moves.move(start, .chat("p"), to: .group("h"), before: nil) == start)
+    }
+
+    @Test func aPinnedChatDroppedOnAnotherPinnedChatsMiddleCombines() {
+        let slots: [DropSlot] = [
+            DropSlot(node: .chat("a"), container: .pinned, frame: CGRect(x: 0, y: 0, width: 300, height: 40)),
+            DropSlot(node: .chat("b"), container: .pinned, frame: CGRect(x: 0, y: 40, width: 300, height: 40)),
+            DropSlot(node: .group("g"), container: .pinned, frame: CGRect(x: 0, y: 80, width: 300, height: 80)),
+            DropSlot(node: .chat("d"), container: .top, frame: CGRect(x: 0, y: 170, width: 300, height: 40)),
+        ]
+        #expect(Drop.target(for: .chat("a"), at: CGPoint(x: 10, y: 60), slots: slots) == .combine("b"))
+        #expect(Drop.target(for: .chat("a"), at: CGPoint(x: 10, y: 120), slots: slots) == .into("g"))
+        // The edges still reorder, and over an unpinned chat it is still the end of the pins.
+        #expect(Drop.target(for: .chat("b"), at: CGPoint(x: 10, y: 3), slots: slots) == .place(.pinned, before: .chat("a")))
+        #expect(Drop.target(for: .chat("a"), at: CGPoint(x: 10, y: 190), slots: slots) == .place(.pinned, before: nil))
+        // A pinned card dropped on a pinned chat only reorders.
+        #expect(Drop.target(for: .group("g"), at: CGPoint(x: 10, y: 20), slots: slots) == .place(.pinned, before: .chat("b")))
+    }
 }
