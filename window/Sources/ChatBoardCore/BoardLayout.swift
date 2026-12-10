@@ -29,7 +29,8 @@ public enum Priority: String, Codable, CaseIterable, Sendable {
     }
 }
 
-// `pinned` is the band at the very top of the board: pinned chats, in the person's order, above everything else.
+// `pinned` is the band at the very top of the board: pinned chats and project cards, in the person's order, above
+// everything else.
 public enum Container: Hashable, Sendable {
     case top, section(String), group(String), pinned
 }
@@ -80,14 +81,15 @@ public struct BoardLayout: Codable, Equatable, Sendable {
     // A parent chat's side chats, folded (true) or open (false) under it, by the parent's chat id. A parent missing
     // here uses the default: folded from three side chats up (Mo, 2026-11-24). See Family.
     public var families: [String: Bool]
-    // Pinned chats, top to bottom, drawn above the rest of the board (Mo, 2026-12-01). A pinned chat sits only here,
-    // never also in a group or the top level, and only moves among the other pinned chats. New chats land right below
-    // the last pinned one, because the top level starts there.
-    public var pinned: [String]
+    // Pinned chats and project cards, top to bottom, drawn above the rest of the board (Mo, 2026-12-01; cards too,
+    // 2026-12-10). A pinned item sits only here, never also in a group or the top level, and only moves among the
+    // other pinned items. A pinned card keeps its chats, and new chats of its project still file into it. New chats
+    // land right below the last pinned item, because the top level starts there.
+    public var pinned: [Node]
 
     public init(top: [Node] = [], sections: [String: TagSection] = [:], groups: [String: ProjectGroup] = [:],
                 manual: Set<String> = [], filedAs: [String: String] = [:], priorities: [String: Priority] = [:],
-                folded: Set<String> = [], families: [String: Bool] = [:], pinned: [String] = []) {
+                folded: Set<String> = [], families: [String: Bool] = [:], pinned: [Node] = []) {
         self.top = top
         self.sections = sections
         self.groups = groups
@@ -110,7 +112,12 @@ public struct BoardLayout: Codable, Equatable, Sendable {
         priorities = try values.decodeIfPresent([String: Priority].self, forKey: .priorities) ?? [:]
         folded = try values.decodeIfPresent(Set<String>.self, forKey: .folded) ?? []
         families = try values.decodeIfPresent([String: Bool].self, forKey: .families) ?? [:]
-        pinned = try values.decodeIfPresent([String].self, forKey: .pinned) ?? []
+        // Saved before cards could be pinned, the list holds bare chat ids.
+        if let nodes = try? values.decodeIfPresent([Node].self, forKey: .pinned) {
+            pinned = nodes
+        } else {
+            pinned = (try values.decodeIfPresent([String].self, forKey: .pinned) ?? []).map { .chat($0) }
+        }
     }
 
     static func priorityKey(_ node: Node) -> String? {
@@ -130,14 +137,16 @@ public struct BoardLayout: Codable, Equatable, Sendable {
         case .top: top
         case .section(let id): sections[id]?.items ?? []
         case .group(let id): groups[id]?.chats.map { .chat($0) } ?? []
-        case .pinned: pinned.map { .chat($0) }
+        case .pinned: pinned
         }
     }
 
-    public func isPinned(_ chat: String) -> Bool { pinned.contains(chat) }
+    // Pinned itself, not just inside a pinned card.
+    public func isPinned(_ chat: String) -> Bool { pinned.contains(.chat(chat)) }
+    public func isPinned(group: String) -> Bool { pinned.contains(.group(group)) }
 
     public func container(of node: Node) -> Container? {
-        if case .chat(let chat) = node, pinned.contains(chat) { return .pinned }
+        if pinned.contains(node) { return .pinned }
         if top.contains(node) { return .top }
         for (id, section) in sections where section.items.contains(node) { return .section(id) }
         if case .chat(let chat) = node {
@@ -149,19 +158,18 @@ public struct BoardLayout: Codable, Equatable, Sendable {
     // Every chat id the layout has placed, wherever it is.
     public var placedChats: Set<String> {
         var ids = Set<String>()
-        for node in top + sections.values.flatMap(\.items) { if case .chat(let id) = node { ids.insert(id) } }
+        for node in top + sections.values.flatMap(\.items) + pinned { if case .chat(let id) = node { ids.insert(id) } }
         for group in groups.values { ids.formUnion(group.chats) }
-        ids.formUnion(pinned)
         return ids
     }
 
     // Takes a node out of wherever it is. Removing a section or group drops only the reference, not its contents.
     public mutating func remove(_ node: Node) {
         top.removeAll { $0 == node }
+        pinned.removeAll { $0 == node }
         for id in sections.keys { sections[id]!.items.removeAll { $0 == node } }
         if case .chat(let chat) = node {
             for id in groups.keys { groups[id]!.chats.removeAll { $0 == chat } }
-            pinned.removeAll { $0 == chat }
         }
     }
 
@@ -182,8 +190,8 @@ public struct BoardLayout: Codable, Equatable, Sendable {
             let list = groups[id]!.chats.map { Node.chat($0) }
             groups[id]!.chats.insert(chat, at: position(list))
         case .pinned:
-            guard case .chat(let chat) = node else { return }
-            pinned.insert(chat, at: position(pinned.map { Node.chat($0) }))
+            if case .section = node { return }
+            pinned.insert(node, at: position(pinned))
         }
     }
 }

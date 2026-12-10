@@ -14,7 +14,7 @@ public enum Moves {
     public static func move(_ start: BoardLayout, _ node: Node, to destination: Container, before: Node?) -> BoardLayout {
         var layout = start
         switch (node, destination) {
-        case (.section, .top), (.group, .top), (.group, .section), (.chat, _): break
+        case (.section, .top), (.group, .top), (.group, .section), (.group, .pinned), (.chat, _): break
         default: return start
         }
         switch destination {
@@ -24,7 +24,7 @@ public enum Moves {
         case .pinned: break
         }
         if before == node { return start }
-        // Pinned chats move only among pinned chats, and nothing joins them by a move: pinning is its own action.
+        // Pinned items move only among pinned items, and nothing joins them by a move: pinning is its own action.
         if (start.container(of: node) == .pinned) != (destination == .pinned) { return start }
         layout.remove(node)
         layout.insert(node, into: destination, before: before)
@@ -37,12 +37,32 @@ public enum Moves {
         return layout
     }
 
-    // Pins a chat: it leaves its project or spot and goes to the bottom of the pinned chats, just above the rest.
+    // Pins a chat: it leaves its project or spot and goes to the bottom of the pinned items, just above the rest.
     public static func pin(_ start: BoardLayout, _ chat: String) -> BoardLayout {
         guard !start.isPinned(chat) else { return start }
         var layout = start
         layout.remove(.chat(chat))
-        layout.pinned.append(chat)
+        layout.pinned.append(.chat(chat))
+        return layout
+    }
+
+    // Pins a project card with its chats (Mo, 2026-12-10). Pinning is a choice, so the card counts as made by hand
+    // and stays until none of its chats are open, even if it drops to one chat.
+    public static func pin(_ start: BoardLayout, group: String) -> BoardLayout {
+        guard start.groups[group] != nil, !start.isPinned(group: group) else { return start }
+        var layout = start
+        layout.remove(.group(group))
+        layout.pinned.append(.group(group))
+        layout.groups[group]!.isManual = true
+        return layout
+    }
+
+    // Unpins a project card. It goes to the top of the rest of the board, right under the pinned items.
+    public static func unpin(_ start: BoardLayout, group: String) -> BoardLayout {
+        guard start.isPinned(group: group) else { return start }
+        var layout = start
+        layout.remove(.group(group))
+        layout.insert(.group(group), into: .top, at: 0)
         return layout
     }
 
@@ -51,7 +71,7 @@ public enum Moves {
     public static func unpin(_ start: BoardLayout, _ chat: String) -> BoardLayout {
         guard start.isPinned(chat) else { return start }
         var layout = start
-        layout.pinned.removeAll { $0 == chat }
+        layout.pinned.removeAll { $0 == .chat(chat) }
         layout.filedAs[chat] = nil
         // Reordering among the pins marks a chat hand-placed; unpinned, it files and groups on its own again.
         layout.manual.remove(chat)

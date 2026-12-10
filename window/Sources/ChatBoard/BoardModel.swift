@@ -245,6 +245,11 @@ final class BoardModel: ObservableObject {
         apply(AutoFile.update(Moves.unpin(layout, chat.id), chats: chats, priorOrder: readOrder()))
     }
 
+    // Project cards pin too, with their chats (Mo, 2026-12-10). Unpinned, a card goes just below the pinned items.
+    func isPinned(group id: String) -> Bool { layout.isPinned(group: id) }
+    func pin(group id: String) { apply(Moves.pin(layout, group: id)) }
+    func unpin(group id: String) { apply(Moves.unpin(layout, group: id)) }
+
     func move(_ node: Node, to container: Container, before: Node?) {
         apply(Moves.move(layout, node, to: container, before: before))
     }

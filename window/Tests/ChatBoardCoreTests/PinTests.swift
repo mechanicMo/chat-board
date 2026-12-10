@@ -12,7 +12,7 @@ private func chat(_ id: String, _ title: String, activeAt: Double = 0) -> Chat {
 // right under the last pinned one.
 @Suite struct PinTests {
     @Test func aNewChatLandsRightUnderThePinnedChats() {
-        let start = BoardLayout(top: [.chat("d")], pinned: ["a", "b", "c"])
+        let start = BoardLayout(top: [.chat("d")], pinned: [.chat("a"), .chat("b"), .chat("c")])
         let chats = [chat("a", "a"), chat("b", "b"), chat("c", "c"), chat("d", "d"), chat("new", "Untitled chat", activeAt: 9)]
         let layout = AutoFile.update(start, chats: chats)
         let drawn = Tree.build(layout, chats: chats)
@@ -35,30 +35,30 @@ private func chat(_ id: String, _ title: String, activeAt: Double = 0) -> Chat {
 
     @Test func pinningPullsAChatOutOfItsProjectToTheBottomOfThePinned() {
         let start = BoardLayout(top: [.group("g")], groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x", "y", "z"])],
-                                pinned: ["p"])
+                                pinned: [.chat("p")])
         let layout = Moves.pin(start, "y")
-        #expect(layout.pinned == ["p", "y"])
+        #expect(layout.pinned == [.chat("p"), .chat("y")])
         #expect(layout.groups["g"]?.chats == ["x", "z"])
         #expect(layout.container(of: .chat("y")) == .pinned)
     }
 
     @Test func aPinnedChatStaysPinnedWhenRenamedToAnotherProject() {
-        let start = BoardLayout(filedAs: ["a": "[BBM] ankur - one"], pinned: ["a"])
+        let start = BoardLayout(filedAs: ["a": "[BBM] ankur - one"], pinned: [.chat("a")])
         let layout = AutoFile.update(start, chats: [chat("a", "[client] strikr - two")])
-        #expect(layout.pinned == ["a"])
+        #expect(layout.pinned == [.chat("a")])
         #expect(layout.top.isEmpty)
     }
 
     @Test func unpinningFilesTheChatLikeANewOne() {
         let start = BoardLayout(top: [.group("g"), .chat("loose")],
-                                groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x", "y"])], pinned: ["p", "o"])
+                                groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x", "y"])], pinned: [.chat("p"), .chat("o")])
         let chats = [chat("p", "[BBM] orchard - pinned"), chat("o", "untagged"), chat("x", "[BBM] orchard - x"),
                      chat("y", "[BBM] orchard - y"), chat("loose", "loose")]
         let reordered = Moves.move(start, .chat("p"), to: .pinned, before: nil)
         #expect(reordered.manual.contains("p"))
         let back = AutoFile.update(Moves.unpin(reordered, "p"), chats: chats)
         #expect(!back.manual.contains("p"))
-        #expect(back.pinned == ["o"])
+        #expect(back.pinned == [.chat("o")])
         #expect(back.groups["g"]?.chats == ["p", "x", "y"])
         let loose = AutoFile.update(Moves.unpin(start, "o"), chats: chats)
         #expect(loose.top.first == .chat("o"))
@@ -66,8 +66,8 @@ private func chat(_ id: String, _ title: String, activeAt: Double = 0) -> Chat {
 
     @Test func pinnedChatsReorderOnlyAmongThemselves() {
         let start = BoardLayout(top: [.chat("d"), .group("g")], groups: ["g": ProjectGroup(id: "g", name: "g", chats: ["e", "f"])],
-                                pinned: ["a", "b", "c"])
-        #expect(Moves.move(start, .chat("c"), to: .pinned, before: .chat("a")).pinned == ["c", "a", "b"])
+                                pinned: [.chat("a"), .chat("b"), .chat("c")])
+        #expect(Moves.move(start, .chat("c"), to: .pinned, before: .chat("a")).pinned == [.chat("c"), .chat("a"), .chat("b")])
         // Out of the pinned band, or into it, by a move: refused.
         #expect(Moves.move(start, .chat("a"), to: .top, before: nil) == start)
         #expect(Moves.move(start, .chat("a"), to: .group("g"), before: nil) == start)
@@ -103,5 +103,92 @@ private func chat(_ id: String, _ title: String, activeAt: Double = 0) -> Chat {
         let old = #"{"top":[],"sections":{},"groups":{},"manual":[],"filedAs":{}}"#
         let layout = try JSONDecoder().decode(BoardLayout.self, from: Data(old.utf8))
         #expect(layout.pinned.isEmpty)
+    }
+
+    // Project cards pin too (Mo, 2026-12-10): pins used to be chats only, so a pinned chat had to leave its project.
+    @Test func aLayoutSavedWithChatIdsLoadsThemAsPinnedChatsAndSavesBack() throws {
+        let old = #"{"top":[],"sections":{},"groups":{},"manual":[],"filedAs":{},"pinned":["a","b"]}"#
+        let layout = try JSONDecoder().decode(BoardLayout.self, from: Data(old.utf8))
+        #expect(layout.pinned == [.chat("a"), .chat("b")])
+        var withCard = layout
+        withCard.groups["g"] = ProjectGroup(id: "g", name: "orchard", chats: ["x"])
+        withCard = Moves.pin(withCard, group: "g")
+        let again = try JSONDecoder().decode(BoardLayout.self, from: JSONEncoder().encode(withCard))
+        #expect(again.pinned == [.chat("a"), .chat("b"), .group("g")])
+    }
+
+    @Test func pinningACardTakesItAndItsChatsToTheBottomOfThePinned() {
+        let start = BoardLayout(top: [.chat("d"), .group("g")],
+                                groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x", "y"])], pinned: [.chat("p")])
+        let layout = Moves.pin(start, group: "g")
+        #expect(layout.pinned == [.chat("p"), .group("g")])
+        #expect(layout.top == [.chat("d")])
+        #expect(layout.groups["g"]?.chats == ["x", "y"])
+        #expect(layout.groups["g"]?.isManual == true)
+        #expect(layout.container(of: .group("g")) == .pinned)
+        #expect(layout.container(of: .chat("x")) == .group("g"))
+        #expect(layout.isPinned(group: "g") && !layout.isPinned("x"))
+        #expect(Moves.pin(start, group: "missing") == start)
+
+        let chats = [chat("p", "p"), chat("d", "d"), chat("x", "[BBM] orchard - x"), chat("y", "[BBM] orchard - y")]
+        let drawn = Tree.build(layout, chats: chats)
+        guard case .pinned(let entries)? = drawn.first, entries.count == 2, case .group(let card) = entries[1] else {
+            Issue.record("the pinned band does not end with the card"); return
+        }
+        #expect(card.chats.map(\.id) == ["x", "y"])
+    }
+
+    @Test func aNewChatOfAPinnedProjectFilesIntoItsPinnedCard() {
+        let start = Moves.pin(BoardLayout(top: [.group("g")],
+                                          groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x", "y"])]), group: "g")
+        let chats = [chat("x", "[BBM] orchard - x"), chat("y", "[BBM] orchard - y"), chat("new", "[BBM] orchard - new", activeAt: 9)]
+        let layout = AutoFile.update(start, chats: chats)
+        #expect(layout.groups["g"]?.chats == ["new", "x", "y"])
+        #expect(layout.pinned == [.group("g")])
+        #expect(layout.top.isEmpty)
+    }
+
+    @Test func aPinnedCardWithOneOpenChatStaysPinned() {
+        let start = Moves.pin(BoardLayout(top: [.group("g")],
+                                          groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x", "y"])]), group: "g")
+        let layout = AutoFile.update(start, chats: [chat("x", "[BBM] orchard - x")])
+        #expect(layout.pinned == [.group("g")])
+        #expect(layout.groups["g"] != nil)
+    }
+
+    @Test func unpinningACardPutsItJustBelowThePinned() {
+        let start = BoardLayout(top: [.chat("d")], groups: ["g": ProjectGroup(id: "g", name: "orchard", chats: ["x"])],
+                                pinned: [.chat("p"), .group("g")])
+        let layout = Moves.unpin(start, group: "g")
+        #expect(layout.pinned == [.chat("p")])
+        #expect(layout.top == [.group("g"), .chat("d")])
+        #expect(layout.groups["g"]?.chats == ["x"])
+        #expect(Moves.unpin(layout, group: "g") == layout)
+    }
+
+    @Test func pinnedCardsReorderOnlyAmongThePinned() {
+        let start = BoardLayout(top: [.chat("d"), .group("h")],
+                                groups: ["g": ProjectGroup(id: "g", name: "g", chats: ["x"]), "h": ProjectGroup(id: "h", name: "h", chats: ["y"])],
+                                pinned: [.chat("p"), .group("g")])
+        #expect(Moves.move(start, .group("g"), to: .pinned, before: .chat("p")).pinned == [.group("g"), .chat("p")])
+        #expect(Moves.move(start, .group("g"), to: .top, before: nil) == start)
+        #expect(Moves.move(start, .group("h"), to: .pinned, before: nil) == start)
+        // A chat still moves into a pinned card, and out of it.
+        #expect(Moves.move(start, .chat("d"), to: .group("g"), before: nil).groups["g"]?.chats == ["x", "d"])
+        #expect(Moves.move(start, .chat("x"), to: .top, before: nil).top.last == .chat("x"))
+    }
+
+    @Test func aChatDroppedOnThePinnedCardJoinsItAndElsewhereGoesBelow() {
+        let slots: [DropSlot] = [
+            DropSlot(node: .chat("p"), container: .pinned, frame: CGRect(x: 0, y: 0, width: 300, height: 40)),
+            DropSlot(node: .group("g"), container: .pinned, frame: CGRect(x: 0, y: 40, width: 300, height: 80)),
+            DropSlot(node: .chat("d"), container: .top, frame: CGRect(x: 0, y: 130, width: 300, height: 40)),
+        ]
+        #expect(Drop.target(for: .chat("d"), at: CGPoint(x: 10, y: 80), slots: slots) == .into("g"))
+        #expect(Drop.target(for: .chat("d"), at: CGPoint(x: 10, y: 45), slots: slots) == .place(.top, before: .chat("d")) ||
+                Drop.target(for: .chat("d"), at: CGPoint(x: 10, y: 45), slots: slots) == .place(.top, before: nil))
+        // The pinned card itself only lands among the pinned.
+        #expect(Drop.target(for: .group("g"), at: CGPoint(x: 10, y: 150), slots: slots) == .place(.pinned, before: nil))
+        #expect(Drop.target(for: .group("g"), at: CGPoint(x: 10, y: 5), slots: slots) == .place(.pinned, before: .chat("p")))
     }
 }

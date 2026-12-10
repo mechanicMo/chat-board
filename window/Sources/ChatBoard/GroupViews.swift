@@ -166,6 +166,8 @@ struct GroupCardView<Rows: View>: View {
     // The card's priority: 1 is the normal size, 0.85 low, 1.3 high.
     var scale: Double = 1
     var expanded: Bool = false
+    // Pinned to the top of the board: a pin beside the count.
+    var isPinned: Bool = false
     // What the count says the card holds: "tasks" for a project, "chats" for a parent and its side chats.
     var noun: String = "task"
     var openHelp: String = "Open this project on its own"
@@ -193,6 +195,9 @@ struct GroupCardView<Rows: View>: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if isUnread, let lead = card.lead { Circle().fill(lead.kind.color).frame(width: 8 * scale, height: 8 * scale) }
+                if isPinned {
+                    Image(systemName: "pin.fill").font(.system(size: 10 * scale)).foregroundStyle(.secondary).help("Pinned")
+                }
                 Text(card.chats.count == 1 ? "1 \(noun)" : "\(card.chats.count) \(noun)s")
                     .font(.system(size: 12 * scale))
                     .foregroundStyle(.secondary)
