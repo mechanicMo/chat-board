@@ -35,7 +35,12 @@ struct ChatRow: View {
     var isPinned = false
     // A purple or orange chat that has waited past config.json's coldAfterMinutes: its age turns bold with a clock.
     var waitedTooLong = false
+    // The start of Claude's last reply, shown under the line once the pointer rests on the row (or always, for a
+    // snapshot's --hover). Where the chat left off, without opening it (research 2026-12-10, complaint 6).
+    var leftOff = ""
+    var previewHover = false
     @State private var isHovered = false
+    @State private var showsLeftOff = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 7 * scale) {
@@ -76,6 +81,15 @@ struct ChatRow: View {
                                 .foregroundStyle(isCurrent ? Color.white.opacity(0.85) : Color.primary.opacity(isUnread ? 0.75 : 0.42))
                                 .lineLimit(scale < 1 ? 1 : 2)
                                 .truncationMode(.tail)
+                        }
+                        if (showsLeftOff || previewHover), !leftOff.isEmpty, editText == nil {
+                            Text("Last reply: " + leftOff)
+                                .font(.system(size: 12.5 * scale))
+                                .italic()
+                                .foregroundStyle(isCurrent ? Color.white.opacity(0.75) : Color.primary.opacity(0.5))
+                                .lineLimit(4)
+                                .truncationMode(.tail)
+                                .padding(.top, 2)
                         }
                     }
                     Spacer(minLength: 4)
@@ -153,6 +167,12 @@ struct ChatRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        // A short rest before the last reply opens, so sweeping the pointer across the board doesn't make rows jump.
+        .task(id: isHovered) {
+            guard isHovered else { showsLeftOff = false; return }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !Task.isCancelled { showsLeftOff = isHovered }
+        }
         .help(chat.line)
     }
 }
@@ -389,7 +409,8 @@ struct BoardView: View {
                 buttons: isLow || board.editingId == chat.id ? [] : chat.buttons,
                 shortcut: board.shortcutNumbers[chat.id],
                 isPinned: chat.depth == 0 && board.isPinned(chat),
-                waitedTooLong: board.waitedTooLong(chat))
+                waitedTooLong: board.waitedTooLong(chat), leftOff: board.leftOff(chat),
+                previewHover: board.hoverPreview.map { chat.title.localizedCaseInsensitiveContains($0) } ?? false)
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
                 Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
@@ -592,7 +613,8 @@ struct BoardView: View {
         ForEach(Array(shown.enumerated()), id: \.element.id) { index, chat in
             ChatRow(chat: chat, isCurrent: chat.id == board.currentId, isUnread: board.isUnread(chat),
                     isSelected: index == board.selected, scale: board.priority(of: .chat(chat.id)).scale,
-                    shortcut: board.shortcutNumbers[chat.id], waitedTooLong: board.waitedTooLong(chat))
+                    shortcut: board.shortcutNumbers[chat.id], waitedTooLong: board.waitedTooLong(chat),
+                    leftOff: board.leftOff(chat))
                 .background(GeometryReader { geometry in
                     Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
                 })
@@ -1431,9 +1453,13 @@ func checkClaude() -> Int32 {
 
 @MainActor
 private func snapshot(to path: String, width: Double, height: Double, search: String?, project: String? = nil,
-                      expand: String? = nil, notice: String? = nil, closedOpen: Bool = false) {
+                      expand: String? = nil, notice: String? = nil, closedOpen: Bool = false, hover: String? = nil) {
     let board = BoardModel()
     board.closedOpen = closedOpen
+    board.hoverPreview = hover
+    // The transcripts are read in the background: wait for the first read (up to 10 s) before drawing.
+    let deadline = Date().addingTimeInterval(10)
+    while board.transcripts.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     if let notice { board.notice.text = notice }
     if let expand, let card = board.cards.first(where: { $0.name == expand }), !board.isExpanded(card.id) {
         board.toggleExpanded(card.id)
@@ -1476,7 +1502,8 @@ struct ChatBoardApp {
             let notice = arguments.firstIndex(of: "--notice").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             MainActor.assumeIsolated {
                 snapshot(to: arguments[flag + 1], width: width, height: height, search: search, project: project, expand: expand,
-                         notice: notice, closedOpen: arguments.contains("--closed"))
+                         notice: notice, closedOpen: arguments.contains("--closed"),
+                         hover: arguments.firstIndex(of: "--hover").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
             }
             return
         }

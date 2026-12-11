@@ -65,6 +65,11 @@ final class BoardModel: ObservableObject {
     @Published var closedOpen = false
     // config.json's coldAfterMinutes: a purple or orange chat waiting this long gets its age marked.
     @Published private(set) var coldAfterMinutes = defaultColdAfterMinutes
+    // Each open chat's transcript words and Claude's last reply, by chat id (see TranscriptIndex below).
+    @Published private(set) var transcripts: [String: TranscriptText] = [:]
+    private let transcriptIndex = TranscriptIndex()
+    // `--hover <words>` in a snapshot: the chat whose title holds these words draws as if hovered.
+    var hoverPreview: String?
     // Sections, project groups and loose chats, as the board draws them (see ChatBoardCore/Tree.swift).
     @Published private(set) var tree: [Tree.TopEntry] = []
     // The project page being shown, or nil for the whole board.
@@ -146,6 +151,9 @@ final class BoardModel: ObservableObject {
             for chat in list { realViews[chat.id] = chat.viewedAt }
             let recentlyClosed = closedToday(records, privateFolders: privateFolders)
             if recentlyClosed != closed { closed = recentlyClosed }
+        }
+        transcriptIndex.refresh(ids: list.map(\.id)) { [weak self] read in
+            if let self, read != self.transcripts { self.transcripts = read }
         }
         let limit = Config.coldAfterMinutes(from: FileManager.default.contents(atPath: shareDir + "/config.json"))
         if limit != coldAfterMinutes { coldAfterMinutes = limit }
@@ -489,7 +497,12 @@ final class BoardModel: ObservableObject {
     var onSearchChange: (Bool) -> Void = { _ in }
 
     // What the list draws: the whole board, or just the chats that match while searching.
-    var shown: [Chat] { isSearching ? Search.filter(chats, query: query) : chats }
+    var shown: [Chat] { isSearching ? Search.filter(chats, query: query, said: transcripts.mapValues(\.said)) : chats }
+
+    // Where a chat left off: the start of Claude's last reply, shown when a row is hovered.
+    func leftOff(_ chat: Chat) -> String {
+        transcripts[chat.id].map { Transcript.excerpt($0.lastReply) } ?? ""
+    }
 
     func startSearch() {
         guard !isSearching else { return }
@@ -912,3 +925,63 @@ struct PhoneChatReader {
     }
 }
 
+
+// Reads the open chats' transcripts in the background for search and the hover (see ChatBoardCore/Transcript.swift).
+// The first pass reads each file once; after that only lines added since. Only chats the board lists are read, so a
+// private folder's transcripts are never opened.
+final class TranscriptIndex: @unchecked Sendable {
+    private let projectsDir = demoRoot.map { $0 + "/projects" } ?? home + "/.claude/projects"
+    private let queue = DispatchQueue(label: "chat-board.transcripts", qos: .utility)
+    // Touched only on `queue`.
+    private var reads: [String: (offset: UInt64, partial: Data, text: TranscriptText)] = [:]   // by path
+    private var paths: [String: String] = [:]   // by CLI session id
+    private var busy = false
+
+    func refresh(ids: [String], done: @escaping @MainActor ([String: TranscriptText]) -> Void) {
+        queue.async { [self] in
+            guard !busy else { return }
+            busy = true
+            defer { busy = false }
+            let missing = ids.filter { paths[$0] == nil }
+            if !missing.isEmpty {
+                let dirs = (try? FileManager.default.contentsOfDirectory(atPath: projectsDir)) ?? []
+                for id in missing {
+                    if let path = dirs.lazy.map({ "\(self.projectsDir)/\($0)/\(id).jsonl" })
+                        .first(where: { FileManager.default.fileExists(atPath: $0) }) { paths[id] = path }
+                }
+            }
+            var out: [String: TranscriptText] = [:]
+            for id in ids { if let path = paths[id] { out[id] = read(path) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(out) } }
+        }
+    }
+
+    private func read(_ path: String) -> TranscriptText {
+        var state = reads[path] ?? (0, Data(), TranscriptText())
+        guard let handle = FileHandle(forReadingAtPath: path) else { return state.text }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        if size < state.offset { state = (0, Data(), TranscriptText()) }   // rewritten: start over
+        guard size > state.offset else { return state.text }
+        try? handle.seek(toOffset: state.offset)
+        // 4 MB at a time: a first read of a long chat is tens of MB, and holding it all at once spiked memory.
+        while state.offset < size, let chunk = try? handle.read(upToCount: 4 << 20), !chunk.isEmpty {
+            state.offset += UInt64(chunk.count)
+            var data = state.partial + chunk
+            // Keep a line that's still being written for the next chunk or read. Copied out: a slice would keep the
+            // whole 4 MB chunk alive for as long as the board runs.
+            if let lastNewline = data.lastIndex(of: 0x0A) {
+                state.partial = Data(data[(lastNewline + 1)...])
+                data = data[..<lastNewline]
+            } else {
+                state.partial = data
+                continue
+            }
+            autoreleasepool {
+                Transcript.read(lines: String(decoding: data, as: UTF8.self).split(separator: "\n"), into: &state.text)
+            }
+        }
+        reads[path] = state
+        return state.text
+    }
+}

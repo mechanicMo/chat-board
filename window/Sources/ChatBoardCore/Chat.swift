@@ -5,7 +5,7 @@ public struct Chat: Identifiable, Equatable, Sendable {
     public let localId: String     // the id the app's links use
     public let title: String
     public let kind: Kind
-    public let line: String
+    public var line: String
     public let activeAt: Double
     public let focusedAt: Double
     public let parentLocalId: String?  // set for a side session the app started from another chat
