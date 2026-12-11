@@ -39,8 +39,12 @@ struct ChatRow: View {
     // snapshot's --hover). Where the chat left off, without opening it (research 2026-12-10, complaint 6).
     var leftOff = ""
     var previewHover = false
+    // Set right after the chat moved (BoardModel.movedHere): a "Moved here" tag until it's opened, and a blue wash
+    // that fades over about 5 s (Mo picked option B, 2026-12-11).
+    var movedAt: Double? = nil
     @State private var isHovered = false
     @State private var showsLeftOff = false
+    @State private var washes = false
     @State private var overButtons = false
 
     var body: some View {
@@ -74,6 +78,16 @@ struct ChatRow: View {
                                     .foregroundStyle(isCurrent ? Color.white : Color.primary.opacity(isUnread ? 1 : 0.62))
                                     .lineLimit(scale < 1 ? 1 : 2)
                                     .truncationMode(.tail)
+                                if movedAt != nil {
+                                    Text("Moved here")
+                                        .font(.system(size: 10.5 * scale, weight: .bold))
+                                        .foregroundStyle(isCurrent ? Color.accentColor : Color.white)
+                                        .padding(.horizontal, 5 * scale)
+                                        .padding(.vertical, 1.5 * scale)
+                                        .background(Capsule().fill(isCurrent ? Color.white : Color.accentColor))
+                                        .fixedSize()
+                                        .help("This chat just moved here. The tag goes once you open it.")
+                                }
                             }
                         }
                         if !chat.line.isEmpty {
@@ -178,6 +192,15 @@ struct ChatRow: View {
             RoundedRectangle(cornerRadius: 6)
                 .fill(isCurrent ? chat.kind.color : (isHovered || isSelected ? Color.primary.opacity(0.08) : Color.clear))
         )
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(washes ? 0.28 : 0)))
+        .task(id: movedAt) {
+            guard let movedAt else { washes = false; return }
+            let left = 5000 - (Date().timeIntervalSince1970 * 1000 - movedAt)
+            guard left > 0 else { washes = false; return }
+            washes = true
+            try? await Task.sleep(nanoseconds: UInt64(max(0, left - 1500) * 1_000_000))
+            withAnimation(.easeOut(duration: 1.5)) { washes = false }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(Color.accentColor, lineWidth: isSelected ? 2 : 0)
@@ -427,7 +450,8 @@ struct BoardView: View {
                 shortcut: board.shortcutNumbers[chat.id],
                 isPinned: chat.depth == 0 && board.isPinned(chat),
                 waitedTooLong: board.waitedTooLong(chat), leftOff: board.leftOff(chat),
-                previewHover: board.hoverPreview.map { chat.title.localizedCaseInsensitiveContains($0) } ?? false)
+                previewHover: board.hoverPreview.map { chat.title.localizedCaseInsensitiveContains($0) } ?? false,
+                movedAt: board.movedHere[chat.id])
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
                 Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
@@ -690,6 +714,12 @@ struct BoardView: View {
                 .padding(.vertical, 2)
             }
             .coordinateSpace(name: "list")
+            // A chat that just moved: bring its new spot into view.
+            .onChange(of: board.scrollTarget) { _, target in
+                guard let target else { return }
+                withAnimation(.easeInOut(duration: 0.35)) { scroller.scrollTo(target, anchor: .center) }
+                board.scrollTarget = nil
+            }
             .onChange(of: board.selected) { _, index in
                 let shown = board.shown
                 if shown.indices.contains(index) { scroller.scrollTo(shown[index].id) }
@@ -1470,10 +1500,12 @@ func checkClaude() -> Int32 {
 
 @MainActor
 private func snapshot(to path: String, width: Double, height: Double, search: String?, project: String? = nil,
-                      expand: String? = nil, notice: String? = nil, closedOpen: Bool = false, hover: String? = nil) {
+                      expand: String? = nil, notice: String? = nil, closedOpen: Bool = false, hover: String? = nil,
+                      moved: String? = nil) {
     let board = BoardModel()
     board.closedOpen = closedOpen
     board.hoverPreview = hover
+    if let moved { board.previewMoved(moved) }
     // The transcripts are read in the background: wait for the first read (up to 10 s) before drawing.
     let deadline = Date().addingTimeInterval(10)
     while board.transcripts.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
@@ -1520,7 +1552,8 @@ struct ChatBoardApp {
             MainActor.assumeIsolated {
                 snapshot(to: arguments[flag + 1], width: width, height: height, search: search, project: project, expand: expand,
                          notice: notice, closedOpen: arguments.contains("--closed"),
-                         hover: arguments.firstIndex(of: "--hover").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+                         hover: arguments.firstIndex(of: "--hover").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil },
+                         moved: arguments.firstIndex(of: "--moved").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
             }
             return
         }
