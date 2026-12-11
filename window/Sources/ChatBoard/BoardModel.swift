@@ -70,6 +70,13 @@ final class BoardModel: ObservableObject {
     private let transcriptIndex = TranscriptIndex()
     // `--hover <words>` in a snapshot: the chat whose title holds these words draws as if hovered.
     var hoverPreview: String?
+    // A chat that just moved (see ChatBoardCore/Reveal.swift): when it moved, by chat id. Its row wears a
+    // "Moved here" tag, with a blue wash that fades, until the person opens the chat.
+    @Published private(set) var movedHere: [String: Double] = [:]
+    // The row the list scrolls to next; the list clears it once there.
+    @Published var scrollTarget: String?
+    // Detached chats waiting to show up on the board at their new spot: chat id -> give up after (ms).
+    private var pendingReveal: [String: Double] = [:]
     // Sections, project groups and loose chats, as the board draws them (see ChatBoardCore/Tree.swift).
     @Published private(set) var tree: [Tree.TopEntry] = []
     // The project page being shown, or nil for the whole board.
@@ -164,6 +171,11 @@ final class BoardModel: ObservableObject {
         if next != chats { chats = next }
         refreshLayout(list)
         settleDetaches()
+        revealMoved()
+        // The tag stays until the person looks at the chat: a focus stamped after the move clears it.
+        for chat in list where movedHere[chat.id] != nil && chat.focusedAt > (movedHere[chat.id] ?? 0) + 1500 {
+            movedHere[chat.id] = nil
+        }
         settleRenames()
     }
 
@@ -576,6 +588,7 @@ final class BoardModel: ObservableObject {
     @Published private var seen: [String: Date] = [:]
 
     func open(_ chat: Chat) {
+        movedHere[chat.id] = nil
         seen[chat.id] = Date()
         clicked = (chat.id, Date())
         guard let url = URL(string: "claude://claude.ai/epitaxy/\(chat.localId)") else { return }
@@ -698,6 +711,9 @@ final class BoardModel: ObservableObject {
             let clear = { for name in DetachRequest.fileNames(localId) { try? FileManager.default.removeItem(atPath: "\(shareDir)/requests/\(name)") } }
             if let result = json("\(shareDir)/requests/\(DetachRequest.resultFileName(localId))") {
                 notice.text = result["text"] as? String ?? "Moved \(title) to top level."
+                if let id = chats.first(where: { $0.localId == localId })?.id {
+                    pendingReveal[id] = Date().timeIntervalSince1970 * 1000 + 30000
+                }
                 pendingDetach[localId] = nil
                 clear()
             } else if let request = json("\(shareDir)/requests/detach-\(localId).json"),
@@ -706,6 +722,34 @@ final class BoardModel: ObservableObject {
                 pendingDetach[localId] = nil
                 clear()
             }
+        }
+    }
+
+    // Shows each detached chat once it is drawn at its new spot, out from under its parent: unfolds the section and
+    // card around it, leaves a project page it isn't on, scrolls to it, names the place, and tags the row.
+    private func revealMoved() {
+        let now = Date().timeIntervalSince1970 * 1000
+        for (id, until) in pendingReveal {
+            guard let chat = chats.first(where: { $0.id == id }),
+                  let place = Tree.place(of: id, in: tree), !place.isChild else {
+                if now > until { pendingReveal[id] = nil }
+                continue
+            }
+            pendingReveal[id] = nil
+            if let open = openGroupId, open != place.cardId { goHome() }
+            if let section = place.sectionId, layout.sections[section]?.collapsed == true { toggleSection(section) }
+            if let card = place.cardId, !isExpanded(card) { toggleExpanded(card) }
+            movedHere[id] = now
+            notice.text = "Moved \(chat.title) \(place.phrase)."
+            // After the unfold has been drawn, so the row is there to scroll to.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.scrollTarget = id }
+        }
+    }
+
+    // `--moved <words>` in a snapshot: tags the chat whose title holds these words as just moved.
+    func previewMoved(_ words: String) {
+        if let chat = chats.first(where: { $0.title.localizedCaseInsensitiveContains(words) }) {
+            movedHere[chat.id] = Date().timeIntervalSince1970 * 1000
         }
     }
 
