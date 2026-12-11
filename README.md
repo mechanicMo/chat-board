@@ -13,6 +13,13 @@ Chat Board fixes that. It's a window that sits to the left of the Claude app and
 
 Chats you haven't looked at since they finished are bright, and ones you've read are dimmed. Side sessions sit indented under the chat that started them. Click a chat to open it. Right-click it to archive it, or pick Rename chat to edit its title right on the board (Return saves, Esc cancels). The new name is the same title Claude's sidebar shows. The window and Claude always fill the screen together: drag one wider and the other shrinks to match. It comes forward with Claude and stays on screen when you switch to another app, sitting underneath that app's windows instead of over them. It goes away only when Claude is hidden or quit.
 
+A few things help when the board isn't in front of you, or when a chat has been sitting a while:
+
+- **The menu bar count.** The board's menu bar icon shows how many chats have a question for you (purple number) and how many are your move (orange). It stays in view when Claude is hidden.
+- **Waited too long.** A purple or orange chat that has waited on you for over an hour gets its age in bold with a small clock. Its saved context has likely gone cold by then, so the next reply re-reads the whole chat. Set the limit with `coldAfterMinutes` in `config.json` (below).
+- **Closed today.** Chats archived in the last 24 hours sit folded at the bottom of the board. Click the header to unfold them, and click one to open it in Claude.
+- **Claude's own summary.** When a chat didn't report its status this turn, its second line shows the one-line summary Claude itself keeps for the chat, instead of just "Replied at 3:41 PM."
+
 ## Sections and projects
 
 The board sorts chats by their titles. I name every chat `[tag] project - task`, like `[client] bakery site - fix the menu page`, and the board reads that:
@@ -88,6 +95,8 @@ macOS ties that permission to the app's signature. An ad-hoc signature changes o
 // ~/.claude/chat-hud/config.json
 { "privateFolders": ["~/journal"] }
 ```
+
+The same file takes `"coldAfterMinutes": 90` to change when a waiting chat gets the clock (60 if it's left out).
 
 If the file is there but can't be read, both pieces hide every chat until it's fixed, rather than guess. The board re-reads the file every few seconds; open chats see a change after `/reload-plugins`.
 

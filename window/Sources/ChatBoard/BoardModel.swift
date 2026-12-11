@@ -60,6 +60,11 @@ extension Kind {
 @MainActor
 final class BoardModel: ObservableObject {
     @Published var chats: [Chat] = []
+    // Chats archived in the last 24 hours, for the folded "Closed today" list at the bottom (see NeedsYou.swift).
+    @Published private(set) var closed: [ClosedChat] = []
+    @Published var closedOpen = false
+    // config.json's coldAfterMinutes: a purple or orange chat waiting this long gets its age marked.
+    @Published private(set) var coldAfterMinutes = defaultColdAfterMinutes
     // Sections, project groups and loose chats, as the board draws them (see ChatBoardCore/Tree.swift).
     @Published private(set) var tree: [Tree.TopEntry] = []
     // The project page being shown, or nil for the whole board.
@@ -139,7 +144,11 @@ final class BoardModel: ObservableObject {
                                    remembered: (record["cliSessionId"] as? String).flatMap { realViews[$0] })
             }
             for chat in list { realViews[chat.id] = chat.viewedAt }
+            let recentlyClosed = closedToday(records, privateFolders: privateFolders)
+            if recentlyClosed != closed { closed = recentlyClosed }
         }
+        let limit = Config.coldAfterMinutes(from: FileManager.default.contents(atPath: shareDir + "/config.json"))
+        if limit != coldAfterMinutes { coldAfterMinutes = limit }
 
         let saved = readOrder()
         let next = Board.arrange(list, order: saved)
@@ -460,6 +469,11 @@ final class BoardModel: ObservableObject {
         else if hit.hasPrefix("group:") { toggleExpanded(String(hit.dropFirst(6))) }
         else if hit.hasPrefix("family:") { toggleFamily(String(hit.dropFirst(7))) }
         else if hit.hasPrefix("section:") { toggleSection(String(hit.dropFirst(8))) }
+        else if hit == "closed:toggle" { closedOpen.toggle() }
+        else if hit.hasPrefix("reopen:"), let closedChat = closed.first(where: { $0.id == String(hit.dropFirst(7)) }) {
+            reopen(closedChat)
+            return true
+        }
         else if hit.hasPrefix("home") { goHome() }
         return false
     }
@@ -528,6 +542,17 @@ final class BoardModel: ObservableObject {
         let chat = list[selected]
         endSearch()
         open(chat)
+    }
+
+    // A purple or orange chat that has waited on the person past config.json's coldAfterMinutes.
+    func waitedTooLong(_ chat: Chat) -> Bool {
+        ChatBoardCore.waitedTooLong(chat, now: Date().timeIntervalSince1970 * 1000, limitMinutes: coldAfterMinutes)
+    }
+
+    // Opens a chat from the "Closed today" list in Claude, by the same link as any other chat.
+    func reopen(_ closedChat: ClosedChat) {
+        open(Chat(id: closedChat.id, localId: closedChat.id, title: closedChat.title, kind: .ready, line: "",
+                  activeAt: 0, focusedAt: 0))
     }
 
     func isUnread(_ chat: Chat) -> Bool {

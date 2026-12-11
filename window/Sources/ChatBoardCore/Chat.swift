@@ -17,6 +17,7 @@ public struct Chat: Identifiable, Equatable, Sendable {
     public var buttons: [AnswerButton] = []  // the end-of-turn box's one or two buttons, or an orange chat's go-ahead, drawn on the board
     public var routineId: String? = nil      // set for a run of a scheduled routine, which the board labels so it isn't mistaken for a chat Mo opened
     public var isPhone = false               // started from the phone (see PhoneChats.swift); the row shows a phone icon under its age, like Claude's sidebar
+    public var waitingSince: Double = 0      // when a purple or orange chat started waiting on the person (see NeedsYou.swift)
 
     public init(id: String, localId: String, title: String, kind: Kind, line: String, activeAt: Double,
                 focusedAt: Double, parentLocalId: String? = nil, finishedAt: Double = 0, viewedAt: Double = 0,
@@ -67,8 +68,14 @@ public func chat(record: [String: Any], row: [String: Any]?, privateFolders: [St
     if isPrivate(cwd: record["cwd"] as? String ?? "", privateFolders: privateFolders) { return nil }
     // The person switched the mod off in this chat.
     if row?["isOff"] as? Bool == true { return nil }
-    let (kind, line) = describe(row, now: now)
-    return Chat(
+    let (kind, described) = describe(row, now: now)
+    var line = described
+    // Nothing fresher from the chat itself: Claude's own one-line summary says more than "Replied at 3:41 PM."
+    if kind == .yourMove, line.isEmpty || line.hasPrefix("Replied at "), let summary = claudeSummaryLine(record: record, row: row) {
+        line = summary
+    }
+    let finishedAt = max(number(row?["repliedAt"]), number(record["lastTurnEdgeAt"]))
+    var made = Chat(
         id: id,
         localId: localId,
         title: (record["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Untitled chat",
@@ -79,12 +86,14 @@ public func chat(record: [String: Any], row: [String: Any]?, privateFolders: [St
         // "Detach to top level" keeps spawnedFrom and adds lineageDetached, so a detached chat has no parent.
         parentLocalId: record["lineageDetached"] as? Bool == true
             ? nil : (record["spawnedFrom"] as? [String: Any])?["sessionId"] as? String,
-        finishedAt: max(number(row?["repliedAt"]), number(record["lastTurnEdgeAt"])),
+        finishedAt: finishedAt,
         viewedAt: viewedAt(focusedAt: number(record["lastFocusedAt"]), archives: archives, remembered: remembered),
         folder: ((record["cwd"] as? String) ?? "").split(separator: "/").last.map(String.init) ?? ""
     ).with(nameIsPersons: record["titleSource"] as? String == "user", buttons: rowButtons(row, now: now),
            routineId: (record["scheduledTaskId"] as? String).flatMap { $0.isEmpty ? nil : $0 },
            isPhone: record["isPhone"] as? Bool == true)
+    made.waitingSince = waitingSince(kind: kind, record: record, row: row, finishedAt: finishedAt)
+    return made
 }
 
 extension Chat {
