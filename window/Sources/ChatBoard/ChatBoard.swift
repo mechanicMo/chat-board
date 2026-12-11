@@ -132,6 +132,18 @@ struct ChatRow: View {
                                 }
                             }
                         }
+                        // The chat's pull request, as plain text in an outline: the board's colors stay for status, and it
+                        // borrows nothing from Claude's own icon. Merged or closed ones are dimmer.
+                        if let pr = chat.pullRequest {
+                            Text(pr.isOpen ? "PR #\(pr.number)" : "PR #\(pr.number) \(pr.state.lowercased())")
+                                .font(.system(size: 10.5 * scale, weight: .semibold).monospacedDigit())
+                                .padding(.horizontal, 4 * scale)
+                                .padding(.vertical, 1)
+                                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1))
+                                .opacity(pr.isOpen ? 1 : 0.55)
+                                .fixedSize()
+                                .help("Pull request #\(pr.number) is \(pr.state.lowercased())" + (pr.url.isEmpty ? "" : ": \(pr.url)"))
+                        }
                     }
                     .foregroundStyle(isCurrent ? Color.white.opacity(0.85) : .secondary)
                 }

@@ -141,3 +141,37 @@ private func listed(_ record: [String: Any], _ row: [String: Any]?) throws -> Ch
         #expect(closedToday([open, secret, noTime], privateFolders: ["/Users/someone/private"], now: now).isEmpty)
     }
 }
+
+@Suite struct PullRequestTests {
+    private func pr(_ number: Int, _ state: String) -> [String: Any] {
+        ["prNumber": number, "state": state, "url": "https://github.com/someone/repo/pull/\(number)", "repo": "someone/repo"]
+    }
+
+    @Test func noPullRequestsMeansNone() {
+        #expect(pullRequest([:]) == nil)
+        #expect(pullRequest(["prs": []]) == nil)
+    }
+
+    // The newest open one wins over a newer merged one: an open pull request is what still needs the person.
+    @Test func prefersTheNewestOpenOne() {
+        let found = pullRequest(["prs": [pr(3, "OPEN"), pr(5, "OPEN"), pr(7, "MERGED")]])
+        #expect(found?.number == 5)
+        #expect(found?.isOpen == true)
+    }
+
+    @Test func otherwiseTheNewestOfAnyState() {
+        let found = pullRequest(["prs": [pr(3, "CLOSED"), pr(4, "MERGED")]])
+        #expect(found == PullRequest(number: 4, state: "MERGED", url: "https://github.com/someone/repo/pull/4"))
+        #expect(found?.isOpen == false)
+    }
+
+    @Test func aChatCarriesItsPullRequest() throws {
+        let record: [String: Any] = ["sessionId": "local_1", "cliSessionId": "cli-1", "title": "A chat",
+                                     "cwd": "/Users/someone/projects/site", "prs": [pr(8, "OPEN")]]
+        #expect(try #require(chat(record: record, row: nil, privateFolders: [])).pullRequest?.number == 8)
+    }
+
+    @Test func anEntryWithNoNumberIsSkipped() {
+        #expect(pullRequest(["prs": [["state": "OPEN"], pr(2, "OPEN")]])?.number == 2)
+    }
+}

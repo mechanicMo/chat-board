@@ -19,6 +19,7 @@ A few things help when the board isn't in front of you, or when a chat has been 
 - **Waited too long.** A purple or orange chat that has waited on you for over an hour gets its age in bold with a small clock. Its saved context has likely gone cold by then, so the next reply re-reads the whole chat. Set the limit with `coldAfterMinutes` in `config.json` (below).
 - **Closed today.** Chats archived in the last 24 hours sit folded at the bottom of the board. Click the header to unfold them, and click one to open it in Claude.
 - **Hover for where it left off.** Rest the pointer on a chat for a moment and the start of Claude's last reply opens under its line, so you can pick up a chat without opening it.
+- **Pull requests.** A chat that opened or works on a pull request shows a small "PR #12" under its time, read from the record Claude keeps for the chat. Merged or closed ones are dimmer.
 - **Claude's own summary.** When a chat didn't report its status this turn, its second line shows the one-line summary Claude itself keeps for the chat, instead of just "Replied at 3:41 PM."
 
 ## Sections and projects

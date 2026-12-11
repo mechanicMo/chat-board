@@ -82,3 +82,24 @@ public func closedToday(_ records: [[String: Any]], privateFolders: [String],
     }
     .sorted { $0.archivedAt > $1.archivedAt }
 }
+
+// MARK: Pull request
+
+// A pull request the chat opened or works on. Claude keeps these in the chat's record (`prs`) and marks the row in
+// its own sidebar (the green icon Mo asked about, 2026-12-11). The board shows it as a small "PR #8" label.
+public struct PullRequest: Equatable, Sendable {
+    public let number: Int
+    public let state: String     // as Claude records it: OPEN, MERGED, CLOSED, ...
+    public let url: String
+    public var isOpen: Bool { state.uppercased() == "OPEN" }
+}
+
+// The chat's pull request to show: its newest open one, else its newest of any state. Entries are in the order
+// Claude added them, so the last one is the newest.
+public func pullRequest(_ record: [String: Any]) -> PullRequest? {
+    let all: [PullRequest] = ((record["prs"] as? [[String: Any]]) ?? []).compactMap { entry in
+        guard let number = (entry["prNumber"] as? NSNumber)?.intValue, number > 0 else { return nil }
+        return PullRequest(number: number, state: entry["state"] as? String ?? "", url: entry["url"] as? String ?? "")
+    }
+    return all.last(where: \.isOpen) ?? all.last
+}
