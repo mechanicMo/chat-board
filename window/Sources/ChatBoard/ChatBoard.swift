@@ -1,5 +1,6 @@
 import AppKit
 import ChatBoardCore
+import Combine
 import SwiftUI
 
 // MARK: Views
@@ -32,6 +33,8 @@ struct ChatRow: View {
     var shortcut: Int? = nil
     // Pinned to the top of the board: a pin under the time.
     var isPinned = false
+    // A purple or orange chat that has waited past config.json's coldAfterMinutes: its age turns bold with a clock.
+    var waitedTooLong = false
     @State private var isHovered = false
 
     var body: some View {
@@ -91,8 +94,20 @@ struct ChatRow: View {
                                         .fill(isCurrent ? Color.white : Color.primary.opacity(0.14)))
                                     .fixedSize()
                             } else {
-                                Text(age(chat.activeAt))
-                                    .font(.system(size: 13 * scale).monospacedDigit())
+                                if waitedTooLong {
+                                    // Its age counts from when it started waiting, so the mark and the number agree.
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "clock")
+                                            .font(.system(size: 11 * scale, weight: .semibold))
+                                        Text(age(chat.waitingSince))
+                                            .font(.system(size: 13 * scale, weight: .bold).monospacedDigit())
+                                    }
+                                    .foregroundStyle(isCurrent ? Color.white : chat.kind.color)
+                                    .help("Waiting on you for \(age(chat.waitingSince)). Its saved context has likely gone cold, so the next reply re-reads the whole chat.")
+                                } else {
+                                    Text(age(chat.activeAt))
+                                        .font(.system(size: 13 * scale).monospacedDigit())
+                                }
                             }
                         }
                         .frame(height: 19 * scale)   // one title line tall, so the time lines up with the title
@@ -373,7 +388,8 @@ struct BoardView: View {
                 onCommit: { board.commitRename() }, onCancel: { board.cancelRename() },
                 buttons: isLow || board.editingId == chat.id ? [] : chat.buttons,
                 shortcut: board.shortcutNumbers[chat.id],
-                isPinned: chat.depth == 0 && board.isPinned(chat))
+                isPinned: chat.depth == 0 && board.isPinned(chat),
+                waitedTooLong: board.waitedTooLong(chat))
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
                 Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
@@ -485,6 +501,43 @@ struct BoardView: View {
                 .padding(.bottom, 4)
             }
         }
+        if !board.closed.isEmpty { closedToday }
+    }
+
+    // Chats archived in the last 24 hours, folded and dimmed at the bottom, so one closed too early is a click away.
+    @ViewBuilder
+    private var closedToday: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: board.closedOpen ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 12)
+                Text("Closed today").font(.system(size: 13, weight: .semibold)).textCase(.uppercase)
+                Spacer(minLength: 4)
+                Text("\(board.closed.count)").font(.system(size: 12).monospacedDigit())
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .background(reportHit("closed:toggle"))
+            if board.closedOpen {
+                ForEach(board.closed) { closedChat in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(closedChat.title).font(.system(size: 14)).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Text(age(closedChat.archivedAt)).font(.system(size: 12).monospacedDigit())
+                    }
+                    .foregroundStyle(Color.primary.opacity(0.5))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                    .background(reportHit("reopen:" + closedChat.id))
+                    .help("Open in Claude")
+                }
+            }
+        }
+        .padding(.top, 10)
     }
 
     // A section moves as a whole at the top level.
@@ -539,7 +592,7 @@ struct BoardView: View {
         ForEach(Array(shown.enumerated()), id: \.element.id) { index, chat in
             ChatRow(chat: chat, isCurrent: chat.id == board.currentId, isUnread: board.isUnread(chat),
                     isSelected: index == board.selected, scale: board.priority(of: .chat(chat.id)).scale,
-                    shortcut: board.shortcutNumbers[chat.id])
+                    shortcut: board.shortcutNumbers[chat.id], waitedTooLong: board.waitedTooLong(chat))
                 .background(GeometryReader { geometry in
                     Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
                 })
@@ -1067,6 +1120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dock: ClaudeDock!
     private var dictation: DictationToggle!
     private var board: BoardModel!
+    private var countWatch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let board = BoardModel()
@@ -1214,12 +1268,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: "Chat Board")
         let menu = NSMenu()
+        // Opens Claude, which brings the board with it, so the chats the count is about are one click away.
+        menu.addItem(withTitle: "Open Claude", action: #selector(openClaude), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show or hide Chat Board", action: #selector(toggle), keyEquivalent: "")
         menu.addItem(withTitle: "Chat Board sits with Claude; other apps can cover it", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Chat Board", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.items.first?.target = self
+        menu.items[1].target = self
         statusItem.menu = menu
+        // The menu bar icon carries how many chats need the person: purple questions, then orange moves. It stays in
+        // view when Claude and the board are hidden, so a waiting chat isn't missed (research 2026-12-10, complaint 5).
+        countWatch = board.$chats.receive(on: RunLoop.main).sink { [weak self] chats in
+            self?.showCounts(needsYou(chats))
+        }
+    }
+
+    private func showCounts(_ counts: NeedsYou) {
+        guard let button = statusItem.button else { return }
+        let title = NSMutableAttributedString()
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        for (count, color) in [(counts.questions, NSColor.systemPurple), (counts.moves, NSColor.systemOrange)] where count > 0 {
+            title.append(NSAttributedString(string: " \(count)", attributes: [.font: font, .foregroundColor: color]))
+        }
+        button.attributedTitle = title
+        button.imagePosition = counts.total > 0 ? .imageLeft : .imageOnly
+        button.toolTip = counts.total > 0
+            ? "Chat Board: \(counts.questions) with a question for you, \(counts.moves) your move"
+            : "Chat Board: nothing waiting on you"
     }
 
     // Comes forward with Claude and stays on screen when another app is in front, underneath that app's
@@ -1267,6 +1342,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let data = try? JSONSerialization.data(withJSONObject: state) {
             try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
         }
+    }
+
+    @objc func openClaude() {
+        isHiddenByPerson = false
+        // A hidden app doesn't come back on activate alone.
+        NSRunningApplication.runningApplications(withBundleIdentifier: Self.claude).first?.unhide()
+        returnFocusToClaude(from: panel)
     }
 
     @objc func toggle() {
@@ -1349,8 +1431,9 @@ func checkClaude() -> Int32 {
 
 @MainActor
 private func snapshot(to path: String, width: Double, height: Double, search: String?, project: String? = nil,
-                      expand: String? = nil, notice: String? = nil) {
+                      expand: String? = nil, notice: String? = nil, closedOpen: Bool = false) {
     let board = BoardModel()
+    board.closedOpen = closedOpen
     if let notice { board.notice.text = notice }
     if let expand, let card = board.cards.first(where: { $0.name == expand }), !board.isExpanded(card.id) {
         board.toggleExpanded(card.id)
@@ -1393,7 +1476,7 @@ struct ChatBoardApp {
             let notice = arguments.firstIndex(of: "--notice").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             MainActor.assumeIsolated {
                 snapshot(to: arguments[flag + 1], width: width, height: height, search: search, project: project, expand: expand,
-                         notice: notice)
+                         notice: notice, closedOpen: arguments.contains("--closed"))
             }
             return
         }

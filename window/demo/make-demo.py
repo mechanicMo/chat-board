@@ -25,8 +25,9 @@ chats = [
      "Should search match ingredients too, or only titles?", 21, False, None, 0),
     ("[client] yoga studio - class schedule bug", "ready",
      "Fixed the Sunday classes showing on Monday and checked it on a phone.", 33, False, None, 0),
+    # Waiting over an hour: its age turns bold with a clock (coldAfterMinutes, default 60).
     ("[life] garage - plan the shelving", "your_move",
-     "Left: you measure the back wall so I can size the shelves.", 47, False, None, 0),
+     "Left: you measure the back wall so I can size the shelves.", 190, False, None, 0),
     ("[biz] website - new pricing page", "working", "", 0, False, None, 0),
     ("[client] dog groomer - test the reminder texts", "ready",
      "All three reminder texts sent to the test phone on time.", 58, False, 2, 0),
@@ -82,6 +83,27 @@ for i, (title, kind, line, ago, unread, parent, focused) in enumerate(chats):
             row["verdict"]["goAhead"] = go_aheads[title]
     json.dump(record, open(os.path.join(records, local + ".json"), "w"))
     json.dump(row, open(os.path.join(rows, cli + ".json"), "w"))
+
+# A chat that reported nothing this turn: the board shows Claude's own one-line summary instead of "Replied at ...".
+summary_local, summary_cli = "local_demo90", "demo-cli-90"
+finished = now - 26 * min_
+json.dump({"sessionId": summary_local, "cliSessionId": summary_cli, "title": "[biz] newsletter - pick this week's topic",
+           "isArchived": False, "cwd": "/Users/demo/projects", "lastActivityAt": finished, "lastTurnEdgeAt": finished,
+           "lastFocusedAt": finished + min_,
+           "postTurnSummary": {"status_category": "blocked", "status_detail": "Three topics drafted",
+                               "needs_action": "Pick one of the three topics so I can write it up"}},
+          open(os.path.join(records, summary_local + ".json"), "w"))
+json.dump({"sessionId": summary_cli, "localId": summary_local, "userAt": finished - 3 * min_, "repliedAt": finished,
+           "phase": "idle"}, open(os.path.join(rows, summary_cli + ".json"), "w"))
+
+# Chats archived today, for the folded "Closed today" list at the bottom.
+for j, (title, ago) in enumerate([("[client] yoga studio - update the prices", 35),
+                                  ("[side] recipe app - fix the login bug", 140),
+                                  ("[life] taxes - list the receipts", 400)]):
+    local = f"local_demo8{j}"
+    json.dump({"sessionId": local, "cliSessionId": f"demo-cli-8{j}", "title": title, "isArchived": True,
+               "archiveSetAtMs": now - ago * min_, "cwd": "/Users/demo/projects", "lastActivityAt": now - ago * min_},
+              open(os.path.join(records, local + ".json"), "w"))
 
 # The order the person dragged them into.
 json.dump([f"demo-cli-{i:02d}" for i in (12, 0, 2, 3, 4, 7, 5, 6)], open(os.path.join(root, "share", "order.json"), "w"))

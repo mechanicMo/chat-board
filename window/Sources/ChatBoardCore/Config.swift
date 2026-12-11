@@ -23,6 +23,14 @@ public enum Config {
         privateFolders(from: FileManager.default.contents(atPath: path), home: home)
     }
 
+    // `coldAfterMinutes`: how long a purple or orange chat waits before the board marks it (see NeedsYou.swift).
+    // Missing, unreadable or not above zero: the default.
+    public static func coldAfterMinutes(from data: Data?) -> Double {
+        guard let data, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let value = (object["coldAfterMinutes"] as? NSNumber)?.doubleValue, value > 0 else { return defaultColdAfterMinutes }
+        return value
+    }
+
     static func expand(_ folder: String, home: String) -> String? {
         var path = folder.trimmingCharacters(in: .whitespaces)
         if path == "~" { path = home } else if path.hasPrefix("~/") { path = home + path.dropFirst(1) }

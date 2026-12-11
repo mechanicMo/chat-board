@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What people complain about in Claude's chat sidebar (2026-12-10)</title>
+<style>
+  :root { --q:#a855f7; --m:#f59e0b; --r:#22c55e; --w:#9ca3af; --ink:#1f2328; --mute:#57606a; --line:#d0d7de; --bg:#ffffff; --soft:#f6f8fa; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#e6edf3; --mute:#9da7b3; --line:#30363d; --bg:#0d1117; --soft:#161b22; } }
+  body { font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); max-width: 980px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; } h2 { margin-top: 44px; border-bottom: 1px solid var(--line); padding-bottom: 6px; } h3 { margin-top: 28px; }
+  .sub { color: var(--mute); margin: 0 0 24px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14.5px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--soft); }
+  .tag { display:inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; color:#fff; white-space: nowrap; }
+  .solved { background: var(--r); } .partly { background: var(--m); } .not { background: var(--q); }
+  .note { background: var(--soft); border-left: 4px solid var(--m); padding: 10px 14px; margin: 14px 0; }
+  .warn { border-left-color: var(--q); }
+  q { font-style: italic; }
+  .src { color: var(--mute); font-size: 13px; }
+  code { background: var(--soft); padding: 1px 5px; border-radius: 4px; font-size: 13.5px; }
+  .board { width: 320px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); padding: 10px; font-size: 13.5px; }
+  .row { display:flex; gap:8px; align-items:flex-start; padding: 6px 4px; border-radius: 6px; }
+  .bar { width: 4px; align-self: stretch; border-radius: 2px; }
+  .t { font-weight: 600; } .l { color: var(--mute); font-size: 12.5px; } .age { margin-left:auto; color: var(--mute); font-size: 12.5px; white-space: nowrap; }
+  .mock { display:flex; gap: 22px; flex-wrap: wrap; align-items:flex-start; margin: 12px 0; }
+  .menubar { background:#2b2b2b; color:#eee; border-radius:6px; padding:4px 10px; font-size:13px; display:inline-flex; gap:14px; align-items:center; }
+  .pill { border-radius: 9px; padding: 0 7px; font-weight: 700; font-size: 12px; color:#fff; }
+  .ask { font-weight: 600; }
+</style>
+</head>
+<body>
+
+<h1>What people complain about in Claude's chat sidebar</h1>
+<p class="sub">Research for Chat Board, 2026-12-10. Sources: GitHub issues on anthropics/claude-code, Hacker News, Reddit (r/ClaudeAI, r/ClaudeCode). Plus a re-check of what Claude's desktop app now records about each chat.</p>
+
+<div class="note">
+<b>Bottom line.</b> The loudest complaint, by far, is <b>"I can't tell which chat is waiting on me."</b> People keep building their own tools to fix it. Chat Board already solves that one, and it also solves the second loudest, <b>organizing chats into groups that file themselves</b>.
+What is still open: being told when you're away, getting back to chats you closed, and knowing which waiting chat costs the most to leave alone. Four proposals for those are at the end, each needing a yes or no.
+</div>
+
+<h2>How this was gathered</h2>
+<table>
+<tr><th>Source</th><th>What was read</th><th>How much weight it carries</th></tr>
+<tr><td>GitHub issues</td><td>About 270 issues found by 18 searches; 15 read in full. The +1 counts are reactions on the issue.</td><td>Strongest signal. A +1 is a person who went out of their way to vote.</td></tr>
+<tr><td>Reddit</td><td>280 posts from 14 searches; the 48 most on-topic threads read in full, 509 comments. Checked that a made-up word finds 0 hits and "sidebar" finds 87.</td><td>Medium. Most of these posts have 0 to 10 points. The two big threads (104 points / 211 comments, and 35 points / 96 comments) carry most of the weight.</td></tr>
+<tr><td>Hacker News</td><td>367 stories and comments since 2025.</td><td>It shows the pain, but it isn't a vote. Most hits are "Show HN: I built a tool for this" posts. More than 20 tools were built for the same problem: see which agent is waiting on you.</td></tr>
+<tr><td>X / Twitter, Discord</td><td>Not reached. X needs a login, and Anthropic's Discord isn't public to a reader.</td><td>Not covered. 🔴 <b>This is a gap.</b></td></tr>
+</table>
+
+<h2>The complaints, ranked</h2>
+<p>Ranked by how many separate places raise them and how many people voted. Each row has one short quote with its link.</p>
+
+<table>
+<tr><th>#</th><th>Complaint</th><th>Evidence</th><th>Chat Board today</th></tr>
+
+<tr><td>1</td><td><b>"Which chat is waiting on me?"</b> With 4 or more chats going, people can't tell which are working, which need them, and which are done.</td>
+<td>Reddit: the biggest thread in the set (104 pts, 211 comments) plus 15 more threads. HN: 20+ tools built for this. GitHub <a href="https://github.com/anthropics/claude-code/issues/102988">#102988</a>, <a href="https://github.com/anthropics/claude-code/issues/105159">#105159</a>, <a href="https://github.com/anthropics/claude-code/issues/57230">#57230</a> (58 +1).<br>
+<q>kept losing track of which sessions were waiting for input vs still working</q> <span class="src"><a href="https://news.ycombinator.com/item?id=46276905">HN, 2025-12-15</a></span><br>
+<q>the status dots are easy to miss</q> <span class="src"><a href="https://github.com/anthropics/claude-code/issues/102988">GitHub #102988, 2026-10-17</a></span></td>
+<td><span class="tag solved">Solved</span> This is the whole reason for the four colors.</td></tr>
+
+<tr><td>2</td><td><b>Organizing:</b> groups that new chats file into on their own, groups inside groups, reordering and pinning groups, project headers that stand out.</td>
+<td>GitHub <a href="https://github.com/anthropics/claude-code/issues/102088">#102088</a> (47 +1, 64 comments), <a href="https://github.com/anthropics/claude-code/issues/70104">#70104</a> (40 +1), <a href="https://github.com/anthropics/claude-code/issues/98439">#98439</a> (31 +1), <a href="https://github.com/anthropics/claude-code/issues/102631">#102631</a> (20 +1), <a href="https://github.com/anthropics/claude-code/issues/93058">#93058</a>. Reddit: 37 threads touch it.<br>
+<q>still stuck with just a long list of chats</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeAI/comments/1n7r839/">r/ClaudeAI, 2025-09-03, 20 pts</a></span><br>
+<q>has become a dumpster fire mess</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeCode/comments/1xmnoqs/">r/ClaudeCode, 2026-11-03</a></span></td>
+<td><span class="tag solved">Solved</span> Sections from the title tag, project cards that fill themselves, drag and drop, pins and pinned groups.</td></tr>
+
+<tr><td>3</td><td><b>The sidebar keeps changing under people.</b> Group-by options vanish, side chats get nested, show-more limits change, the status colors change. None of it comes with notice.</td>
+<td>GitHub <a href="https://github.com/anthropics/claude-code/issues/102129">#102129</a>, <a href="https://github.com/anthropics/claude-code/issues/100216">#100216</a> (23 +1), <a href="https://github.com/anthropics/claude-code/issues/104506">#104506</a> (17 +1), <a href="https://github.com/anthropics/claude-code/issues/105159">#105159</a> (18 +1), <a href="https://github.com/anthropics/claude-code/issues/78857">#78857</a>. Reddit: <a href="https://www.reddit.com/r/ClaudeAI/comments/1wpdz6q/">scheduled chats vanished from the sidebar</a> (27 comments).<br>
+<q>changing the structure without explanation</q> <span class="src"><a href="https://github.com/anthropics/claude-code/issues/102129">GitHub #102129, 2026-10-14</a> (translated by the poster)</span></td>
+<td><span class="tag partly">Partly</span> The board's layout is yours and an app update can't move it. It still reads Claude's records, so a change there can break it.</td></tr>
+
+<tr><td>4</td><td><b>Getting back to closed or old chats.</b> Archived chats are hard to reach, search only matches titles, hundreds of chats.</td>
+<td>GitHub <a href="https://github.com/anthropics/claude-code/issues/30869">#30869</a> unarchive (72 +1), <a href="https://github.com/anthropics/claude-code/issues/102116">#102116</a> (21 +1), <a href="https://github.com/anthropics/claude-code/issues/22931">#22931</a>. Reddit: 9 threads, including <a href="https://www.reddit.com/r/ClaudeAI/comments/1wpihdu/">900+ chats</a>.<br>
+<q>search only matches titles not whats inside</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeAI/comments/1tz77wq/">r/ClaudeAI, 2026-06-07</a></span></td>
+<td><span class="tag partly">Partly</span> Cmd+F searches open chats by title and status line. Archived chats leave the board.</td></tr>
+
+<tr><td>5</td><td><b>Being told when you're away.</b> A chat waits for an answer while you're in another app or away from the desk.</td>
+<td>GitHub <a href="https://github.com/anthropics/claude-code/issues/29438">#29438</a> (59 +1), <a href="https://github.com/anthropics/claude-code/issues/57230">#57230</a> (58 +1), <a href="https://github.com/anthropics/claude-code/issues/28765">#28765</a> (44 +1), <a href="https://github.com/anthropics/claude-code/issues/26581">#26581</a> (34 +1). Reddit: 23 threads mention notifications. HN: several notify tools.<br>
+<q>my long claude code runs kept dying at questions i wasnt there to answer</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeAI/comments/1v2tao1/">r/ClaudeAI, 2026-07-21</a></span></td>
+<td><span class="tag not">Not solved</span> The board hides when Claude hides. Claude's own notifications cover part of this.</td></tr>
+
+<tr><td>6</td><td><b>Where did each one leave off?</b> Coming back after a meeting and re-reading every chat.</td>
+<td>Reddit: 12 threads. Several people built tools for exactly this, or keep a hand-off file per project.<br>
+<q>click through tabs trying to remember what each one was doing</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeCode/comments/1xbpvsv/">r/ClaudeCode, 2026-10-21</a></span></td>
+<td><span class="tag partly">Partly</span> Each row's second line says what's left, in the chat's own words.</td></tr>
+
+<tr><td>7</td><td><b>Telling projects apart at a glance,</b> and pasting into the wrong chat.</td>
+<td>GitHub <a href="https://github.com/anthropics/claude-code/issues/103436">#103436</a> (23 +1, per-project colors). Reddit: <a href="https://www.reddit.com/r/ClaudeCode/comments/1w2ezng/">the 211-comment thread</a> opens with feedback pasted into the wrong chat.</td>
+<td><span class="tag partly">Partly</span> Project cards group by name. No per-project color, on purpose: color means status here.</td></tr>
+
+<tr><td>8</td><td><b>Which waiting chat costs most to leave?</b> A chat waiting a minute and one waiting a day look the same. So do a chat whose saved context is still warm and one where it has gone cold.</td>
+<td>Thin: GitHub <a href="https://github.com/anthropics/claude-code/issues/102988">#102988</a> (asks for a "cache expired" look), one Reddit comment.<br>
+<q>a "waiting" label looks the same for both</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeCode/comments/1ya5iy5/">r/ClaudeCode, 2026-12-02</a></span></td>
+<td><span class="tag not">Not solved</span> Rows show their age, but nothing marks a chat that has waited too long.</td></tr>
+
+<tr><td>9</td><td><b>Finished chats left open and forgotten.</b></td>
+<td>Reddit, many threads.<br>
+<q>one sitting there done in a window i forgot about</q> <span class="src"><a href="https://www.reddit.com/r/ClaudeCode/comments/1xuaxca/">r/ClaudeCode, 2026-11-12</a></span></td>
+<td><span class="tag solved">Solved</span> Green, ready to close.</td></tr>
+</table>
+
+<p class="src">Also seen, not about the list: a second window to view two chats side by side (<a href="https://github.com/anthropics/claude-code/issues/30154">#30154</a>, 290 +1; Claude now has split view). The end-of-turn next-step box getting in the way (<a href="https://github.com/anthropics/claude-code/issues/102273">#102273</a>, 58 +1).</p>
+
+<h2>What Claude's desktop app now records (Part 2 audit)</h2>
+<p>I read Claude's own session records (app version 18.57950.2) and the sidebar's tools. This section lists field names and what they mean, never anyone's chat content.</p>
+
+<table>
+<tr><th>New data</th><th>What it holds</th><th>Useful to the board?</th></tr>
+<tr><td><code>postTurnSummary</code></td><td>Claude's own status for each chat after each turn: <code>status_category</code> (blocked, completed, review_ready), a one-line <code>status_detail</code>, a <code>needs_action</code> line, and <code>asks_user</code>.</td><td>A little. The board already has a fresh status of its own for 54 of the last 60 chats. Claude's line would fill in only the other 4.</td></tr>
+<tr><td><code>standingAsk.at</code></td><td>The moment a question to you started waiting. It's there only while a question is open.</td><td>Yes. It gives an exact "waiting since" time for purple rows.</td></tr>
+<tr><td><code>lastTurnEdgeAt</code>, <code>latestUserFrameAt</code>, <code>lastFocusedAt</code></td><td>When the last turn ended, when you last wrote, and when you last looked at the chat.</td><td>Already used in part. These would drive proposals 2 and 3.</td></tr>
+<tr><td><code>archiveSetAtMs</code> on archived records</td><td>When the chat was archived.</td><td>Yes. It's what a "closed today" list would read.</td></tr>
+<tr><td><code>pinCopyId</code></td><td>The remote copy's id (<code>cse_…</code>) for a desktop chat.</td><td>Maybe. It could tie a desktop chat to its phone copy.</td></tr>
+<tr><td><code>interruptedAwaitingPerson</code>, <code>turnWrapUp</code>, <code>isStarred</code></td><td>A chat stopped mid-turn that is waiting on you; the next-step box's text; Claude's star.</td><td>Not now.</td></tr>
+<tr><td>Sidebar mark, via the <code>list_sessions</code> tool</td><td><code>state</code>: needs_input, failed, working, unread or idle, the same as the dot on the sidebar row. Also <code>pinned</code>, <code>group</code> and <code>nestedUnder</code>.</td><td>Only reachable through a Claude tool, not from a file. The board can't read it on its own.</td></tr>
+<tr><td>Sidebar changes</td><td>Built-in sections (Pinned, Scheduled, the rest), Group by folder, state, date or environment, side chats nested under their parent, and a new right-click <b>Mark as completed</b> that clears a needs-input or failed dot.</td><td>For context only.</td></tr>
+</table>
+
+<h3>The new green icon</h3>
+<div class="note warn">
+🔴 <b>NOT verified: what the green icon means or what drives it.</b> Claude can't take a screenshot of the Claude app itself (a hard rule), and unpacking the app's code to look was refused. The app's logs don't mention it either.
+Here is what the data does show. The sidebar's "needs input" mark is the likeliest match, but the records don't explain it one to one:
+<table>
+<tr><th>Chat (real titles removed)</th><th>Sidebar mark</th><th>Question waiting (<code>standingAsk</code>)</th><th>Claude's category</th><th>Looked at after last turn</th></tr>
+<tr><td>A</td><td>needs_input</td><td>no</td><td>blocked</td><td>yes</td></tr>
+<tr><td>B</td><td>needs_input</td><td>yes</td><td>blocked</td><td>no</td></tr>
+<tr><td>C</td><td>needs_input</td><td>no</td><td>(none)</td><td>no</td></tr>
+<tr><td>D</td><td>needs_input</td><td>yes</td><td>blocked</td><td>yes</td></tr>
+<tr><td>E</td><td>needs_input</td><td>no</td><td>blocked</td><td>no</td></tr>
+<tr><td>F</td><td>unread</td><td>no</td><td>completed</td><td>no</td></tr>
+<tr><td>G, H, I</td><td>idle</td><td>no</td><td>blocked</td><td>yes</td></tr>
+</table>
+My guess is that the mark comes from something only the running app holds in memory, such as an open card or the app reading the last message as a question. That's a guess, not a finding. One screenshot of the green icon, with its hover tooltip, would settle it.
+</div>
+
+<h2>Proposals for Chat Board</h2>
+<p>Each one fixes a complaint above that the board doesn't solve yet. Each reads data the board already has, keeps the four colors, and borrows nothing from Claude's icons. Each needs your yes or no.</p>
+
+<h3>1. A "needs you" count in the menu bar <span class="src">(complaint 5, also 1 and 9)</span></h3>
+<p>The board goes away when Claude is hidden, so a waiting chat goes unseen. The menu bar icon would carry two small counts: purple (questions) and orange (your move). Clicking it opens Claude with the board. No sound and no pop-ups, because Claude already sends its own notifications.</p>
+<div class="mock"><span class="menubar">Wi-Fi &nbsp; <span>&#9776;</span><span class="pill" style="background:var(--q)">2</span><span class="pill" style="background:var(--m)">3</span> &nbsp; 4:12 PM</span></div>
+<p class="ask">Size: small, app only. Build it? Yes / No</p>
+
+<h3>2. Mark a chat that has waited too long <span class="src">(complaint 8)</span></h3>
+<p>Once a purple or orange chat has waited past a set time, its age turns bold and a faint clock sits beside it. The tooltip says how long it has waited, and that its saved context has likely gone cold, so the next reply re-reads the whole chat. The time limit is a setting, default 1 hour. How long Claude keeps a chat warm isn't the same for every account, so the label says "likely", not "has".</p>
+<div class="mock"><div class="board">
+ <div class="row"><span class="bar" style="background:var(--q)"></span><div><div class="t">[client] bakery site - menu photos</div><div class="l">Which photo goes on top?</div></div><span class="age"><b>3h &#9719;</b></span></div>
+ <div class="row"><span class="bar" style="background:var(--m)"></span><div><div class="t">[BBM] blog - draft post</div><div class="l">Draft ready for your read.</div></div><span class="age">12m</span></div>
+</div></div>
+<p class="ask">Size: small, app only. Build it? Yes / No</p>
+
+<h3>3. "Closed today" at the bottom of the board <span class="src">(complaint 4)</span></h3>
+<p>Chats archived in the last 24 hours stay in a folded, dimmed section at the bottom. That covers the "I archived it, then needed the fix it found" case from <a href="https://github.com/anthropics/claude-code/issues/102116">#102116</a>. Click a chat to open it in Claude. 🔴 <b>NOT verified:</b> whether Claude will open an archived chat from the board's link. If it won't, this is one click to unarchive instead.</p>
+<div class="mock"><div class="board">
+ <div class="row" style="opacity:.55"><span>&#9656;</span><div class="t">Closed today (4)</div></div>
+</div></div>
+<p class="ask">Size: medium, app only. Build it? Yes / No</p>
+
+<h3>4. Use Claude's own summary when the board has none <span class="src">(the Part 2 data)</span></h3>
+<p>When a chat hasn't reported its status this turn, its row says "Replied at 3:41 PM". Instead it would show Claude's own one-line summary from <code>postTurnSummary</code>. I measured that this helps about 4 in 60 chats, so it's a small polish.</p>
+<p class="ask">Size: small, app only. Build it? Yes / No (my recommendation: later)</p>
+
+<h3>Not recommended</h3>
+<ul>
+<li><b>Per-project colors</b> (<a href="https://github.com/anthropics/claude-code/issues/103436">#103436</a>). On the board, color means status. A second color system would muddy the one thing it does best.</li>
+<li><b>The board's own pop-up notifications.</b> Claude already sends them, so the board would double them. The menu bar count (proposal 1) covers it more quietly.</li>
+</ul>
+
+<h2>Flags</h2>
+<ul>
+<li>🔴 <b>NOT verified:</b> what the green sidebar icon means (see above).</li>
+<li>🔴 <b>NOT covered:</b> X / Twitter and Discord.</li>
+<li>Evidence is thin for complaint 8 (one issue and one comment) and for the Reddit rows generally (low scores). The GitHub +1 counts are the firmest numbers here.</li>
+<li>Raw data (Reddit, GitHub and HN dumps, which include usernames) is kept outside this public repo.</li>
+</ul>
+
+</body>
+</html>
