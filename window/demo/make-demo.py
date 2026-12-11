@@ -105,6 +105,26 @@ for j, (title, ago) in enumerate([("[client] yoga studio - update the prices", 3
                "archiveSetAtMs": now - ago * min_, "cwd": "/Users/demo/projects", "lastActivityAt": now - ago * min_},
               open(os.path.join(records, local + ".json"), "w"))
 
+# Made-up transcripts, for searching inside chats (--search croissant) and the hover (--hover garage).
+# Tool output and the app's reminders are in them on purpose: the board must leave those out.
+transcripts = os.path.join(root, "projects", "demo")
+os.makedirs(transcripts, exist_ok=True)
+def said(role, text):
+    content = text if role == "user" else [{"type": "text", "text": text}]
+    return {"type": role, "message": {"role": role, "content": content}}
+talks = {
+    "demo-cli-00": [said("user", "<system-reminder>reminder</system-reminder>Can the menu page list the gluten-free croissants first?"),
+                    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "build log"}]}},
+                    said("assistant", "Yes. The **gluten-free croissants** now lead the pastry list.")],
+    "demo-cli-07": [said("user", "Plan shelves for the back wall of the garage."),
+                    said("assistant", "I sketched three layouts: two tall units, one long bench with shelves above, or wall "
+                         "rails with bins. All three need the back wall's width. Once you measure it I'll size the shelves "
+                         "and make a shopping list.")],
+}
+for cli, lines in talks.items():
+    with open(os.path.join(transcripts, cli + ".jsonl"), "w") as out:
+        out.write("\n".join(json.dumps(item) for item in lines) + "\n")
+
 # The order the person dragged them into.
 json.dump([f"demo-cli-{i:02d}" for i in (12, 0, 2, 3, 4, 7, 5, 6)], open(os.path.join(root, "share", "order.json"), "w"))
 print("wrote", len(chats), "made-up chats to", root)
