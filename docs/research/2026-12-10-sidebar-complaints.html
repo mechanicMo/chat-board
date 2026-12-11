@@ -120,20 +120,12 @@ What is still open: being told when you're away, getting back to chats you close
 </table>
 
 <h3>The new green icon</h3>
-<div class="note warn">
-🔴 <b>NOT verified: what the green icon means or what drives it.</b> Claude can't take a screenshot of the Claude app itself (a hard rule), and unpacking the app's code to look was refused. The app's logs don't mention it either.
-Here is what the data does show. The sidebar's "needs input" mark is the likeliest match, but the records don't explain it one to one:
-<table>
-<tr><th>Chat (real titles removed)</th><th>Sidebar mark</th><th>Question waiting (<code>standingAsk</code>)</th><th>Claude's category</th><th>Looked at after last turn</th></tr>
-<tr><td>A</td><td>needs_input</td><td>no</td><td>blocked</td><td>yes</td></tr>
-<tr><td>B</td><td>needs_input</td><td>yes</td><td>blocked</td><td>no</td></tr>
-<tr><td>C</td><td>needs_input</td><td>no</td><td>(none)</td><td>no</td></tr>
-<tr><td>D</td><td>needs_input</td><td>yes</td><td>blocked</td><td>yes</td></tr>
-<tr><td>E</td><td>needs_input</td><td>no</td><td>blocked</td><td>no</td></tr>
-<tr><td>F</td><td>unread</td><td>no</td><td>completed</td><td>no</td></tr>
-<tr><td>G, H, I</td><td>idle</td><td>no</td><td>blocked</td><td>yes</td></tr>
-</table>
-My guess is that the mark comes from something only the running app holds in memory, such as an open card or the app reading the last message as a question. That's a guess, not a finding. One screenshot of the green icon, with its hover tooltip, would settle it.
+<div class="note">
+<b>Update 2026-12-11: it marks an open pull request, not a question.</b> The icon is the pull-request symbol (two branches joined), and green is GitHub's color for a pull request that is still open.
+Claude now keeps a <code>prs</code> list in a chat's record whenever that chat opens or works on a pull request. Each entry holds the number, repository, branch, base branch, link and <code>state</code> (for example <code>OPEN</code>). The same pull request comes back from the <code>list_sessions</code> tool as <code>prNumber</code>.
+Of 457 chat records on this Mac, 1 has a <code>prs</code> entry, and that chat is archived. That's why the icon wasn't on any open chat when it was looked for.
+It can look like a question because a chat that opened a pull request usually ends by asking you to review or merge it.
+&#128308; <b>NOT verified:</b> that the sidebar draws the icon from <code>prs.state</code> exactly, or which colors it uses for merged and closed. Claude's app code couldn't be read, so this rests on the icon's shape and the record's data.
 </div>
 
 <h2>Proposals for Chat Board</h2>
@@ -171,7 +163,7 @@ My guess is that the mark comes from something only the running app holds in mem
 
 <h2>Flags</h2>
 <ul>
-<li>🔴 <b>NOT verified:</b> what the green sidebar icon means (see above).</li>
+<li>The green sidebar icon is an open pull request, from the chat record's <code>prs</code> (see above). How the sidebar draws other states is not verified.</li>
 <li>🔴 <b>NOT covered:</b> X / Twitter and Discord.</li>
 <li>Evidence is thin for complaint 8 (one issue and one comment) and for the Reddit rows generally (low scores). The GitHub +1 counts are the firmest numbers here.</li>
 <li>Raw data (Reddit, GitHub and HN dumps, which include usernames) is kept outside this public repo.</li>
