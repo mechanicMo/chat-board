@@ -18,6 +18,7 @@ public struct Chat: Identifiable, Equatable, Sendable {
     public var routineId: String? = nil      // set for a run of a scheduled routine, which the board labels so it isn't mistaken for a chat Mo opened
     public var isPhone = false               // started from the phone (see PhoneChats.swift); the row shows a phone icon under its age, like Claude's sidebar
     public var waitingSince: Double = 0      // when a purple or orange chat started waiting on the person (see NeedsYou.swift)
+    public var pullRequest: PullRequest? = nil  // the pull request the chat opened or works on, from Claude's record
 
     public init(id: String, localId: String, title: String, kind: Kind, line: String, activeAt: Double,
                 focusedAt: Double, parentLocalId: String? = nil, finishedAt: Double = 0, viewedAt: Double = 0,
@@ -93,6 +94,7 @@ public func chat(record: [String: Any], row: [String: Any]?, privateFolders: [St
            routineId: (record["scheduledTaskId"] as? String).flatMap { $0.isEmpty ? nil : $0 },
            isPhone: record["isPhone"] as? Bool == true)
     made.waitingSince = waitingSince(kind: kind, record: record, row: row, finishedAt: finishedAt)
+    made.pullRequest = pullRequest(record)
     return made
 }
 

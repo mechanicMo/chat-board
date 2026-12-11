@@ -52,6 +52,9 @@ buttons = {0: [{"action": None, "label": "Replace it"}, {"action": None, "label"
 # An orange chat whose only open item is a go-ahead names the step, and the board draws one button for it.
 go_aheads = {"[client] bakery site - new menu page": "merge and put it live"}
 
+pull_requests = {"[client] bakery site - new menu page": (12, "OPEN"),
+                 "[client] yoga studio - class schedule bug": (9, "MERGED")}
+
 records = os.path.join(root, "records", "demo")
 rows = os.path.join(root, "share", "rows")
 os.makedirs(records, exist_ok=True)
@@ -70,6 +73,11 @@ for i, (title, kind, line, ago, unread, parent, focused) in enumerate(chats):
     }
     if parent is not None:
         record["spawnedFrom"] = {"sessionId": f"local_demo{parent:02d}"}
+    # Pull requests, as Claude records them: the board shows "PR #12" on the row (dimmer once merged).
+    if title in pull_requests:
+        number, state = pull_requests[title]
+        record["prs"] = [{"prNumber": number, "state": state, "repo": "demo/site",
+                          "url": f"https://github.com/demo/site/pull/{number}"}]
     row = {"sessionId": cli, "localId": local, "userAt": user_at,
            "repliedAt": finished if kind != "working" else 0,
            "phase": "working" if kind == "working" else "idle"}
