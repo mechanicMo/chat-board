@@ -116,6 +116,9 @@ talks = {
     "demo-cli-00": [said("user", "<system-reminder>reminder</system-reminder>Can the menu page list the gluten-free croissants first?"),
                     {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "build log"}]}},
                     said("assistant", "Yes. The **gluten-free croissants** now lead the pastry list.")],
+    "demo-cli-04": [said("user", "Build the new menu page."),
+                    said("assistant", "The new menu page is on its branch with photos and prices. Say go and I'll merge "
+                         "it and put it live.")],
     "demo-cli-07": [said("user", "Plan shelves for the back wall of the garage."),
                     said("assistant", "I sketched three layouts: two tall units, one long bench with shelves above, or wall "
                          "rails with bins. All three need the back wall's width. Once you measure it I'll size the shelves "

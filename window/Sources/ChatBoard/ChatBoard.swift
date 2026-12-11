@@ -41,6 +41,7 @@ struct ChatRow: View {
     var previewHover = false
     @State private var isHovered = false
     @State private var showsLeftOff = false
+    @State private var overButtons = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 7 * scale) {
@@ -81,15 +82,6 @@ struct ChatRow: View {
                                 .foregroundStyle(isCurrent ? Color.white.opacity(0.85) : Color.primary.opacity(isUnread ? 0.75 : 0.42))
                                 .lineLimit(scale < 1 ? 1 : 2)
                                 .truncationMode(.tail)
-                        }
-                        if (showsLeftOff || previewHover), !leftOff.isEmpty, editText == nil {
-                            Text("Last reply: " + leftOff)
-                                .font(.system(size: 12.5 * scale))
-                                .italic()
-                                .foregroundStyle(isCurrent ? Color.white.opacity(0.75) : Color.primary.opacity(0.5))
-                                .lineLimit(4)
-                                .truncationMode(.tail)
-                                .padding(.top, 2)
                         }
                     }
                     Spacer(minLength: 4)
@@ -151,6 +143,19 @@ struct ChatRow: View {
                         }
                     }
                     .padding(.top, 4 * scale)
+                    // Pointing at a button never opens the last reply (Mo, 2026-12-11: reaching for a button opened it
+                    // and the click landed on the chat instead).
+                    .onHover { overButtons = $0 }
+                }
+                // Under the buttons, so opening it never moves them.
+                if (showsLeftOff || previewHover), !leftOff.isEmpty, editText == nil {
+                    Text("Last reply: " + leftOff)
+                        .font(.system(size: 12.5 * scale))
+                        .italic()
+                        .foregroundStyle(isCurrent ? Color.white.opacity(0.75) : Color.primary.opacity(0.5))
+                        .lineLimit(4)
+                        .truncationMode(.tail)
+                        .padding(.top, 2)
                 }
             }
         }
@@ -168,10 +173,10 @@ struct ChatRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         // A short rest before the last reply opens, so sweeping the pointer across the board doesn't make rows jump.
-        .task(id: isHovered) {
-            guard isHovered else { showsLeftOff = false; return }
+        .task(id: isHovered && !overButtons) {
+            guard isHovered, !overButtons else { showsLeftOff = false; return }
             try? await Task.sleep(nanoseconds: 600_000_000)
-            if !Task.isCancelled { showsLeftOff = isHovered }
+            if !Task.isCancelled { showsLeftOff = isHovered && !overButtons }
         }
         .help(chat.line)
     }
