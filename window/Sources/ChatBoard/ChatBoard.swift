@@ -46,6 +46,7 @@ struct ChatRow: View {
     @State private var showsLeftOff = false
     @State private var washes = false
     @State private var overButtons = false
+    @State private var overLine = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 7 * scale) {
@@ -96,6 +97,8 @@ struct ChatRow: View {
                                 .foregroundStyle(isCurrent ? Color.white.opacity(0.85) : Color.primary.opacity(isUnread ? 0.75 : 0.42))
                                 .lineLimit(scale < 1 ? 1 : 2)
                                 .truncationMode(.tail)
+                                // Only the line under the title opens the last reply, not the title (Mo, 2026-12-11).
+                                .onHover { overLine = $0 }
                         }
                     }
                     Spacer(minLength: 4)
@@ -173,16 +176,6 @@ struct ChatRow: View {
                     // and the click landed on the chat instead).
                     .onHover { overButtons = $0 }
                 }
-                // Under the buttons, so opening it never moves them.
-                if (showsLeftOff || previewHover), !leftOff.isEmpty, editText == nil {
-                    Text("Last reply: " + leftOff)
-                        .font(.system(size: 12.5 * scale))
-                        .italic()
-                        .foregroundStyle(isCurrent ? Color.white.opacity(0.75) : Color.primary.opacity(0.5))
-                        .lineLimit(4)
-                        .truncationMode(.tail)
-                        .padding(.top, 2)
-                }
             }
         }
         .foregroundStyle(isCurrent ? Color.white : Color.primary)
@@ -207,13 +200,89 @@ struct ChatRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        // A short rest before the last reply opens, so sweeping the pointer across the board doesn't make rows jump.
-        .task(id: isHovered && !overButtons) {
-            guard isHovered, !overButtons else { showsLeftOff = false; return }
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            if !Task.isCancelled { showsLeftOff = isHovered && !overButtons }
+        // A short rest before the last reply opens, so sweeping the pointer across the board doesn't flash cards.
+        .task(id: wantsLeftOff) {
+            guard wantsLeftOff else { showsLeftOff = false; return }
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if !Task.isCancelled { showsLeftOff = wantsLeftOff }
+        }
+        // The last reply floats over the rows below as a card (BoardView draws it), so nothing on the board moves
+        // (Mo, 2026-12-11: the in-row version pushed everything down).
+        .anchorPreference(key: HoverCards.self, value: .bounds) { bounds in
+            (showsLeftOff || previewHover) && hasLeftOff
+                ? [HoverCard(id: chat.id, text: leftOff, color: chat.kind.color, scale: scale, bounds: bounds)] : []
         }
         .help(chat.line)
+    }
+
+    // Low priority chats never open it (Mo, 2026-12-11): only normal and high.
+    private var hasLeftOff: Bool { !leftOff.isEmpty && editText == nil && scale >= 1 }
+    private var wantsLeftOff: Bool { hasLeftOff && overLine && !overButtons }
+}
+
+// The hovered row's last reply, passed up to BoardView, which draws it above every row.
+struct HoverCard: Equatable {
+    let id: String
+    let text: String
+    let color: Color
+    let scale: Double
+    let bounds: Anchor<CGRect>
+    static func == (a: HoverCard, b: HoverCard) -> Bool { a.id == b.id && a.text == b.text && a.scale == b.scale }
+}
+
+struct HoverCards: PreferenceKey {
+    static let defaultValue: [HoverCard] = []
+    static func reduce(value: inout [HoverCard], nextValue: () -> [HoverCard]) { value += nextValue() }
+}
+
+// The card itself: frosted glass with a soft shadow, so it reads as floating over the board, the rows behind it
+// still faintly showing through. It takes no pointer events, so it never steals the hover or a click.
+struct HoverCardLayer: View {
+    let cards: [HoverCard]
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let card = cards.last {
+                let row = geometry[card.bounds]
+                // Opens below the row, or above it when the row sits near the bottom of the list.
+                let below = row.maxY + 150 <= geometry.size.height || row.minY < geometry.size.height / 2
+                content(card)
+                    .frame(width: max(row.width - 12, 120), alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .alignmentGuide(.leading) { _ in -(row.minX + 6) }
+                    .alignmentGuide(.top) { d in below ? -(row.maxY + 3) : -(row.minY - 3 - d.height) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: below ? .top : .bottom)))
+                    .id(card.id)
+            }
+        }
+        .animation(.easeOut(duration: 0.14), value: cards.last?.id)
+        .allowsHitTesting(false)
+    }
+
+    private func content(_ card: HoverCard) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("LAST REPLY")
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(card.color)
+            Text(card.text)
+                .font(.system(size: 12.5 * min(card.scale, 1.15)))
+                .foregroundStyle(Color.primary.opacity(0.85))
+                .lineLimit(6)
+                .truncationMode(.tail)
+        }
+        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5).fill(card.color).frame(width: 3).padding(.vertical, 8).padding(.leading, 5)
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
+        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
     }
 }
 
@@ -714,6 +783,8 @@ struct BoardView: View {
                 .padding(.vertical, 2)
             }
             .coordinateSpace(name: "list")
+            // The hovered row's last reply floats over the list here, above every row and card.
+            .overlayPreferenceValue(HoverCards.self) { HoverCardLayer(cards: $0) }
             // A chat that just moved: bring its new spot into view.
             .onChange(of: board.scrollTarget) { _, target in
                 guard let target else { return }
