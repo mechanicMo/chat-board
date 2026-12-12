@@ -210,7 +210,9 @@ struct ChatRow: View {
         // (Mo, 2026-12-11: the in-row version pushed everything down).
         .anchorPreference(key: HoverCards.self, value: .bounds) { bounds in
             (showsLeftOff || previewHover) && hasLeftOff
-                ? [HoverCard(id: chat.id, text: leftOff, color: chat.kind.color, scale: scale, bounds: bounds)] : []
+                ? [HoverCard(id: chat.id, text: leftOff, color: chat.kind.color, scale: scale, bounds: bounds,
+                             bar: isCurrent ? Color.white.opacity(0.9) : chat.kind.color.opacity(isUnread ? 1 : 0.4),
+                             barWidth: 3 * max(scale, 0.67), tint: isCurrent ? chat.kind.color : nil)] : []
         }
         .help(chat.line)
     }
@@ -220,13 +222,17 @@ struct ChatRow: View {
     private var wantsLeftOff: Bool { hasLeftOff && overLine && !overButtons }
 }
 
-// The hovered row's last reply, passed up to BoardView, which draws it above every row.
+// The hovered row's last reply, passed up to BoardView, which draws it above every row. `bar` and `barWidth` are the
+// row's own side bar, so the card can carry it on; `tint` is the row's fill when it is the chat in front.
 struct HoverCard: Equatable {
     let id: String
     let text: String
     let color: Color
     let scale: Double
     let bounds: Anchor<CGRect>
+    let bar: Color
+    let barWidth: Double
+    let tint: Color?
     static func == (a: HoverCard, b: HoverCard) -> Bool { a.id == b.id && a.text == b.text && a.scale == b.scale }
 }
 
@@ -235,10 +241,13 @@ struct HoverCards: PreferenceKey {
     static func reduce(value: inout [HoverCard], nextValue: () -> [HoverCard]) { value += nextValue() }
 }
 
-// The card itself: frosted glass with a soft shadow, so it reads as floating over the board, the rows behind it
-// still faintly showing through. It takes no pointer events, so it never steals the hover or a click.
+// The card itself: the row's own continuation, the same width and flush against it, its side bar running straight
+// down into the card (Mo, 2026-12-11: "it should look connected"). See-through, so the rows behind show faintly
+// without being readable. It takes no pointer events, so it never steals the hover or a click.
 struct HoverCardLayer: View {
     let cards: [HoverCard]
+    // How solid the card is: enough to read its text over the rows, not so much the rows vanish.
+    static let glass = 0.92
 
     var body: some View {
         GeometryReader { geometry in
@@ -246,43 +255,60 @@ struct HoverCardLayer: View {
                 let row = geometry[card.bounds]
                 // Opens below the row, or above it when the row sits near the bottom of the list.
                 let below = row.maxY + 150 <= geometry.size.height || row.minY < geometry.size.height / 2
-                content(card)
-                    .frame(width: max(row.width - 12, 120), alignment: .leading)
+                content(card, below: below)
+                    .frame(width: row.width, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .alignmentGuide(.leading) { _ in -(row.minX + 6) }
-                    .alignmentGuide(.top) { d in below ? -(row.maxY + 3) : -(row.minY - 3 - d.height) }
+                    .alignmentGuide(.leading) { _ in -row.minX }
+                    .alignmentGuide(.top) { d in below ? -row.maxY : -(row.minY - d.height) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: below ? .top : .bottom)))
+                    .transition(.opacity)
                     .id(card.id)
             }
         }
-        .animation(.easeOut(duration: 0.14), value: cards.last?.id)
+        .animation(.easeOut(duration: 0.12), value: cards.last?.id)
         .allowsHitTesting(false)
     }
 
-    private func content(_ card: HoverCard) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func content(_ card: HoverCard, below: Bool) -> some View {
+        // The row's insets (ChatRow: 7 pt sides, its bar, then 7 x scale), so the text lines up under the row's text.
+        let rowPad = 6 * card.scale
+        let shape = UnevenRoundedRectangle(topLeadingRadius: below ? 0 : 6, bottomLeadingRadius: below ? 6 : 0,
+                                           bottomTrailingRadius: below ? 6 : 0, topTrailingRadius: below ? 0 : 6)
+        return VStack(alignment: .leading, spacing: 3) {
             Text("LAST REPLY")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 9.5 * min(card.scale, 1.15), weight: .semibold))
                 .tracking(0.6)
-                .foregroundStyle(card.color)
+                .foregroundStyle(card.tint == nil ? card.color : Color.white)
             Text(card.text)
                 .font(.system(size: 12.5 * min(card.scale, 1.15)))
-                .foregroundStyle(Color.primary.opacity(0.85))
+                .foregroundStyle(card.tint == nil ? Color.primary.opacity(0.9) : Color.white)
                 .lineLimit(6)
                 .truncationMode(.tail)
         }
-        .padding(.vertical, 8)
-        .padding(.leading, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 9)
+        .padding(.leading, 7 + card.barWidth + 7 * card.scale)
         .padding(.trailing, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5).fill(card.color).frame(width: 3).padding(.vertical, 8).padding(.leading, 5)
+        // The row's bar, carried on: it reaches back across the row's padding so the two read as one line.
+        .overlay(alignment: .topLeading) {
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(card.bar)
+                    .frame(width: card.barWidth, height: g.size.height - 9 + rowPad + 2)
+                    .offset(x: 7, y: below ? -rowPad - 2 : 9)
+            }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
-        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+        // See-through on purpose (Mo, 2026-12-11: "not see-through even a little"): the rows behind show faintly,
+        // too faint to read. A system blur can't be used: NSVisualEffectView over SwiftUI content draws solid gray here
+        // (checked in a live demo window, 2026-12-11).
+        .background(card.tint.map { $0.opacity(0.6) } ?? Color.primary.opacity(0.05), in: shape)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(HoverCardLayer.glass), in: shape)
+        .background(
+            // A shadow on the far side only, so no dark seam where the card meets the row.
+            shape.fill(Color.black.opacity(0.4)).blur(radius: 10).offset(y: below ? 8 : -8)
+                .padding(.horizontal, 6).padding(below ? .top : .bottom, 14)
+        )
     }
 }
 

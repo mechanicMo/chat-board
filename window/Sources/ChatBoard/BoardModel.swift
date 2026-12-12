@@ -68,8 +68,9 @@ final class BoardModel: ObservableObject {
     // Each open chat's transcript words and Claude's last reply, by chat id (see TranscriptIndex below).
     @Published private(set) var transcripts: [String: TranscriptText] = [:]
     private let transcriptIndex = TranscriptIndex()
-    // `--hover <words>` in a snapshot: the chat whose title holds these words draws as if hovered.
-    var hoverPreview: String?
+    // `--hover <words>` in a snapshot (or CHAT_BOARD_HOVER in a demo run): the chat whose title holds these words
+    // draws as if hovered, so the hover card can be looked at in a live window.
+    var hoverPreview: String? = demoRoot == nil ? nil : ProcessInfo.processInfo.environment["CHAT_BOARD_HOVER"]
     // A chat that just moved (see ChatBoardCore/Reveal.swift): when it moved, by chat id. Its row wears a
     // "Moved here" tag, with a blue wash that fades, until the person opens the chat.
     @Published private(set) var movedHere: [String: Double] = [:]
