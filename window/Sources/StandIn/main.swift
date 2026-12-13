@@ -44,6 +44,11 @@ final class StandIn: NSObject, NSApplicationDelegate {
 
         window = NSWindow(contentRect: NSRect(x: 500, y: 200, width: 800, height: 600),
                           styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        // STANDIN_SCREEN=<name>: open on that screen (the end-to-end tests name one nobody is watching).
+        if let name = ProcessInfo.processInfo.environment["STANDIN_SCREEN"], !name.isEmpty,
+           let screen = NSScreen.screens.first(where: { $0.localizedName == name }) {
+            window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 500, y: screen.visibleFrame.minY + 200))
+        }
         window.title = "Stand-in Claude"
         let content = NSView(frame: window.contentRect(forFrameRect: window.frame))
         let scroll = NSTextView.scrollableTextView()

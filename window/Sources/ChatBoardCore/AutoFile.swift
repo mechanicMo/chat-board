@@ -12,7 +12,26 @@ import Foundation
 //   person made or changed stays until none of its chats are open.
 // - Chats the person moved by hand are never moved again.
 public enum AutoFile {
-    public static func update(_ start: BoardLayout, chats: [Chat], priorOrder: [String] = []) -> BoardLayout {
+    // What decides where a chat is filed. A Claude Code chat: its title. A regular chat: its Claude project, written
+    // the way a title would be, so "Daily" chats share a card. A regular chat outside any project files nowhere:
+    // its name is whatever Claude made up, and a dash or colon in it must not read as a project.
+    public static func filing(_ chat: Chat) -> String {
+        guard chat.source == .chat else { return chat.title }
+        guard let project = chat.claudeProject else { return "[chat] x" }
+        let name = project.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "[", with: " ")
+            .replacingOccurrences(of: "]", with: " ")
+        let key = TitleParse.key(name)
+        return key.isEmpty ? "[chat] x" : "[chat] \(name.trimmingCharacters(in: .whitespaces)) - x"
+    }
+
+    // Regular chats this old when the board first sees them go to the bottom instead of the top: the first time
+    // regular chats are listed there are dozens, and they must not bury the board's own order.
+    public static let lateArrivalMs: Double = 24 * 60 * 60000
+
+    // `regularKnown` is false until Claude's list of regular chats has been read once: until then a group's regular
+    // chats count as still open, so a card of them isn't broken up on every launch or while the list can't be read.
+    public static func update(_ start: BoardLayout, chats: [Chat], priorOrder: [String] = [],
+                              now: Double = Date().timeIntervalSince1970 * 1000, regularKnown: Bool = true) -> BoardLayout {
         var layout = start
         flattenSections(&layout)
         let localIds = Set(chats.map(\.localId))
@@ -27,11 +46,11 @@ public enum AutoFile {
         // with every new task, and a new task in the same project must not make the chat jump.
         // Pinned chats stay pinned whatever they are renamed to.
         for chat in roots where !layout.manual.contains(chat.id) && !layout.isPinned(chat.id) {
-            guard let filed = layout.filedAs[chat.id], filed != chat.title else { continue }
-            if place(TitleParse.parse(filed)) != place(TitleParse.parse(chat.title)) {
+            guard let filed = layout.filedAs[chat.id], filed != filing(chat) else { continue }
+            if place(TitleParse.parse(filed)) != place(TitleParse.parse(filing(chat))) {
                 layout.remove(.chat(chat.id))
             } else {
-                layout.filedAs[chat.id] = chat.title
+                layout.filedAs[chat.id] = filing(chat)
             }
         }
 
@@ -46,17 +65,28 @@ public enum AutoFile {
             case (nil, nil): return a.activeAt > b.activeAt
             }
         }
-        for chat in unplaced.reversed() {
+        let isLate = { (chat: Chat) in chat.source == .chat && now - chat.activeAt > lateArrivalMs }
+        for chat in unplaced.reversed() where !isLate(chat) {
             layout.insert(.chat(chat.id), into: home(for: chat, in: &layout), at: 0)
-            layout.filedAs[chat.id] = chat.title
+            layout.filedAs[chat.id] = filing(chat)
+        }
+        // Newest first, after everything already there.
+        for chat in unplaced where isLate(chat) {
+            let container = home(for: chat, in: &layout)
+            layout.insert(.chat(chat.id), into: container)
+            layout.filedAs[chat.id] = filing(chat)
         }
         for chat in roots where layout.filedAs[chat.id] == nil && !layout.manual.contains(chat.id) && !layout.isPinned(chat.id) {
-            layout.filedAs[chat.id] = chat.title
+            layout.filedAs[chat.id] = filing(chat)
         }
 
-        let titles = Dictionary(roots.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let titles = Dictionary(roots.map { ($0.id, filing($0)) }, uniquingKeysWith: { first, _ in first })
         formGroups(&layout, titles: titles)
-        dissolveGroups(&layout, present: present)
+        var open = present
+        if !regularKnown {
+            for group in layout.groups.values { open.formUnion(group.chats.filter { $0.hasPrefix(ClaudeChats.idPrefix) }) }
+        }
+        dissolveGroups(&layout, present: open)
         return layout
     }
 
@@ -77,7 +107,7 @@ public enum AutoFile {
 
     // Where a newly filed chat goes: a matching group, else the top of the board.
     static func home(for chat: Chat, in layout: inout BoardLayout) -> Container {
-        let parsed = TitleParse.parse(chat.title)
+        let parsed = TitleParse.parse(filing(chat))
         if let group = matchGroup(parsed.project, folder: chat.folder, preferring: nil, in: layout) {
             return .group(group)
         }

@@ -47,7 +47,7 @@ struct StatusBar: View {
     var height: CGFloat = 4
 
     var body: some View {
-        let kinds = [Kind.question, .yourMove, .ready, .working].filter { (counts[$0] ?? 0) > 0 }
+        let kinds = Kind.allCases.filter { (counts[$0] ?? 0) > 0 }
         GeometryReader { geometry in
             let total = CGFloat(kinds.reduce(0) { $0 + (counts[$1] ?? 0) })
             let gaps = CGFloat(max(kinds.count - 1, 0)) * 1.5

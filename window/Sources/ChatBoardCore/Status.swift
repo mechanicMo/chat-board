@@ -2,8 +2,12 @@ import Foundation
 
 // Three states, by whose move it is: the chat's, the person's, or nobody's because it's finished.
 // Raw values match the kind names the mod uses, so both sides read the same fixture.
+// `quiet` is only for regular Claude chats (ClaudeChats.swift): nothing new since the person last read it.
 public enum Kind: String, CaseIterable, Sendable {
-    case question, yourMove = "your_move", ready, working
+    case question, yourMove = "your_move", ready, working, quiet
+
+    // The four states a Claude Code chat reports, most urgent first: what the legend and the status bars show.
+    public static let reported: [Kind] = [.question, .yourMove, .ready, .working]
 
     public var label: String {
         switch self {
@@ -11,6 +15,7 @@ public enum Kind: String, CaseIterable, Sendable {
         case .yourMove: "Your move"
         case .ready: "Ready to close"
         case .working: "Working"
+        case .quiet: "Nothing new"
         }
     }
 }

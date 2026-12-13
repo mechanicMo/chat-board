@@ -139,3 +139,32 @@ for cli, lines in talks.items():
 # The order the person dragged them into.
 json.dump([f"demo-cli-{i:02d}" for i in (12, 0, 2, 3, 4, 7, 5, 6)], open(os.path.join(root, "share", "order.json"), "w"))
 print("wrote", len(chats), "made-up chats to", root)
+
+# Regular Claude chats (the Chat tab), in the shape Claude's own cache keeps them: what the Chat and Both views list.
+# (name, hours since the last reply, read it?, Claude project, starred, voice)
+def stamp(ms):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ms / 1000)) + ".000000Z"
+
+regular = [
+    ("Gift ideas for a ten year old", 0.4, True, None, False, False),
+    ("Sourdough starter keeps collapsing", 3, False, "Kitchen", False, False),
+    ("Is this lease clause normal", 20, False, None, False, False),
+    ("Stretching routine for a stiff back", 30, False, None, False, True),
+    ("Weekend trip packing list", 50, True, None, False, True),
+    ("Pizza dough hydration", 60, True, "Kitchen", False, False),
+    ("Explain compound interest simply", 100, False, None, False, False),
+    ("Names for a sailboat", 200, True, None, True, False),
+    ("How tides work", 300, True, None, False, True),
+    ("Fixing a squeaky door", 400, True, None, False, False),
+]
+claude_chats = []
+for i, (name, hours, was_read, project, starred, voice) in enumerate(regular):
+    settled = now - hours * 60 * min_
+    claude_chats.append({
+        "uuid": f"demo-chat-{i:02d}", "name": name, "updated_at": stamp(settled), "created_at": stamp(settled - 20 * min_),
+        "last_settled_at": stamp(settled), "last_read_at": stamp(settled + min_ if was_read else settled - 30 * min_),
+        "is_starred": starred, "is_archived": False, "is_temporary": False,
+        "platform": "VOICE" if voice else "CLAUDE_AI", "project": {"name": project, "uuid": "p-" + project} if project else None,
+        "summary": f"A made-up chat about {name.lower()}, with a few follow-up questions and a short plan at the end.",
+    })
+json.dump(claude_chats, open(os.path.join(root, "claude-chats.json"), "w"))

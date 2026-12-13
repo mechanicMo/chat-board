@@ -13,6 +13,9 @@ let home = FileManager.default.homeDirectoryForCurrentUser.path
 private let demoRoot = ProcessInfo.processInfo.environment["CHAT_BOARD_DEMO"]
 private let recordsDir = demoRoot.map { $0 + "/records" } ?? home + "/Library/Application Support/Claude/claude-code-sessions"
 let shareDir = demoRoot.map { $0 + "/share" } ?? home + "/.claude/chat-hud"
+// Claude's own cache of the regular chat list (see ChatBoardCore/ClaudeChatCache.swift). A demo reads made-up rows
+// from <folder>/claude-chats.json instead.
+private let claudeCacheDir = home + "/Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.leveldb"
 
 private func json(_ path: String) -> [String: Any]? {
     guard let data = FileManager.default.contents(atPath: path) else { return nil }
@@ -53,6 +56,7 @@ extension Kind {
         case .yourMove: .orange
         case .ready: .green
         case .working: Color(nsColor: .tertiaryLabelColor)
+        case .quiet: Color(nsColor: .tertiaryLabelColor)
         }
     }
 }
@@ -94,6 +98,40 @@ final class BoardModel: ObservableObject {
     private var configWasUnreadable = false
     private var phones = PhoneChatReader()
 
+    // MARK: Regular Claude chats, and which kind the board lists
+
+    // The selector at the top: regular Claude chats, Claude Code chats, or both (ChatBoardCore/ClaudeChats.swift).
+    @Published private(set) var showing = Showing.saved(FileManager.default.contents(atPath: shareDir + "/view.json"))
+    // Every regular chat Claude's cache lists, whatever the board is showing.
+    private var claudeChats: [Chat] = []
+    // Every chat of both kinds, whatever the board is showing.
+    private var everyChat: [Chat] = []
+    // True once the cache has been read, whether or not it could be understood. Snapshots wait for it.
+    @Published private(set) var claudeChatsChecked = false
+    // True once the cache has been read and understood since launch.
+    private var claudeChatsKnown = false
+    // The cache can't be read right now: the Chat view says so instead of looking empty.
+    @Published private(set) var claudeChatsUnreadable = false
+    // Regular chats the merged view leaves out, for the line at its bottom.
+    @Published private(set) var quietCount = 0
+    private let claudeReader = ClaudeChatReader()
+
+    func show(_ which: Showing) {
+        guard which != showing else { return }
+        endSearch()
+        goHome()
+        showing = which
+        try? FileManager.default.createDirectory(atPath: shareDir, withIntermediateDirectories: true)
+        try? which.data.write(to: URL(fileURLWithPath: shareDir + "/view.json"), options: .atomic)
+        reload(force: true)
+    }
+
+    // `--view <chat|code|both>` in a snapshot: draws that view without saving the choice.
+    func preview(_ which: Showing) {
+        showing = which
+        reload(force: true)
+    }
+
     init() {
         reload()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
@@ -108,8 +146,8 @@ final class BoardModel: ObservableObject {
     // Each chat's last real view, so Claude's jump to the next chat after an archive doesn't erase it.
     private var realViews: [String: Double] = [:]
 
-    func reload() {
-        if isPointerHeld() { return }
+    func reload(force: Bool = false) {
+        if !force, isPointerHeld() { return }
         let manager = FileManager.default
         var records: [[String: Any]] = []
         if let walker = manager.enumerator(atPath: recordsDir) {
@@ -163,6 +201,23 @@ final class BoardModel: ObservableObject {
         transcriptIndex.refresh(ids: list.map(\.id)) { [weak self] read in
             if let self, read != self.transcripts { self.transcripts = read }
         }
+        claudeReader.refresh { [weak self] read in
+            guard let self else { return }
+            let first = !self.claudeChatsChecked
+            let changed = read.map { $0 != self.claudeChats } ?? false
+            if let read { self.claudeChats = read; self.claudeChatsKnown = true }
+            if self.claudeChatsUnreadable != (read == nil) { self.claudeChatsUnreadable = read == nil }
+            if first { self.claudeChatsChecked = true }
+            if first || changed { self.reload(force: true) }
+        }
+        // Regular chats ride along with the Claude Code ones from here on; an unreadable config still lists nothing.
+        let everything = configWasUnreadable ? [] : list + claudeChats
+        everyChat = everything
+        let now = Date().timeIntervalSince1970 * 1000
+        fileNewChats(everything, now: now)
+        list = ClaudeChats.visible(everything, showing: showing, layout: layout, now: now)
+        let quiet = showing == .both ? everything.filter { $0.source == .chat }.count - list.filter { $0.source == .chat }.count : 0
+        if quiet != quietCount { quietCount = quiet }
         let limit = Config.coldAfterMinutes(from: FileManager.default.contents(atPath: shareDir + "/config.json"))
         if limit != coldAfterMinutes { coldAfterMinutes = limit }
 
@@ -184,9 +239,10 @@ final class BoardModel: ObservableObject {
 
     private var layoutPath: String { shareDir + "/layout.json" }
 
-    // Files new and renamed chats, saves the layout when that changed it, and rebuilds what the board draws.
+    // Files new and renamed chats and saves the layout when that changed it. It is given every chat, shown or not,
+    // so switching what the board lists never breaks up a card.
     // Skipped while no chats are listed (an unreadable config), so groups never dissolve over a passing error.
-    private func refreshLayout(_ list: [Chat]) {
+    private func fileNewChats(_ everything: [Chat], now: Double) {
         if !layoutLoaded {
             layoutLoaded = true
             if let data = FileManager.default.contents(atPath: layoutPath),
@@ -194,10 +250,15 @@ final class BoardModel: ObservableObject {
                 layout = saved
             }
         }
-        if !list.isEmpty {
-            let updated = AutoFile.update(layout, chats: list, priorOrder: readOrder())
+        if !everything.isEmpty {
+            let updated = AutoFile.update(layout, chats: everything, priorOrder: readOrder(), now: now,
+                                          regularKnown: claudeChatsKnown)
             if updated != layout { layout = updated; saveLayout() }
         }
+    }
+
+    // Rebuilds what the board draws from the chats it is showing.
+    private func refreshLayout(_ list: [Chat]) {
         let built = Tree.build(layout, chats: list)
         if built != tree { tree = built }
         if let open = openGroupId, openCard == nil { _ = open; openGroupId = nil }
@@ -436,7 +497,9 @@ final class BoardModel: ObservableObject {
     // The chat just clicked shows as current at once; the app's own record takes over once it catches up.
     @Published private var clicked: (id: String, at: Date)?
 
-    var currentId: String? { Board.currentId(chats, clicked: clicked) }
+    // Judged among every chat, listed or not: in the Chat view the regular chat read last isn't the chat in front
+    // while Claude is showing a Claude Code chat.
+    var currentId: String? { Board.currentId(everyChat, clicked: clicked) }
 
     func moveGroup(_ id: String, before target: String?) {
         guard let moved = Board.moveGroup(chats, id, before: target) else { return }
@@ -491,6 +554,8 @@ final class BoardModel: ObservableObject {
         else if hit.hasPrefix("family:") { toggleFamily(String(hit.dropFirst(7))) }
         else if hit.hasPrefix("section:") { toggleSection(String(hit.dropFirst(8))) }
         else if hit == "closed:toggle" { closedOpen.toggle() }
+        else if hit == "quiet:show" { show(.chat) }
+        else if hit.hasPrefix("view:"), let which = Showing(rawValue: String(hit.dropFirst(5))) { show(which) }
         else if hit.hasPrefix("reopen:"), let closedChat = closed.first(where: { $0.id == String(hit.dropFirst(7)) }) {
             reopen(closedChat)
             return true
@@ -510,11 +575,19 @@ final class BoardModel: ObservableObject {
     var onSearchChange: (Bool) -> Void = { _ in }
 
     // What the list draws: the whole board, or just the chats that match while searching.
-    var shown: [Chat] { isSearching ? Search.filter(chats, query: query, said: transcripts.mapValues(\.said)) : chats }
+    var shown: [Chat] {
+        guard isSearching else { return chats }
+        var said = transcripts.mapValues(\.said)
+        // A regular chat has no transcript here: search reads Claude's summary of it instead.
+        for chat in chats where chat.source == .chat && !chat.summary.isEmpty { said[chat.id] = ClaudeChats.said(chat) }
+        return Search.filter(chats, query: query, said: said)
+    }
 
-    // Where a chat left off: the start of Claude's last reply, shown when a row is hovered.
+    // Where a chat left off: the start of Claude's last reply, shown when a row is hovered. For a regular chat,
+    // Claude's own summary of it.
     func leftOff(_ chat: Chat) -> String {
-        transcripts[chat.id].map { Transcript.excerpt($0.lastReply) } ?? ""
+        if chat.source == .chat { return Transcript.excerpt(chat.summary) }
+        return transcripts[chat.id].map { Transcript.excerpt($0.lastReply) } ?? ""
     }
 
     func startSearch() {
@@ -592,7 +665,9 @@ final class BoardModel: ObservableObject {
         movedHere[chat.id] = nil
         seen[chat.id] = Date()
         clicked = (chat.id, Date())
-        guard let url = URL(string: "claude://claude.ai/epitaxy/\(chat.localId)") else { return }
+        // A regular chat opens at Claude's own address for it; a Claude Code chat at its session's.
+        let path = chat.source == .chat ? "chat" : "epitaxy"
+        guard let url = URL(string: "claude://claude.ai/\(path)/\(chat.localId)") else { return }
         // CHAT_BOARD_OPEN_LOG=<file>: the end-to-end tests record the link instead of opening the real app.
         if let log = ProcessInfo.processInfo.environment["CHAT_BOARD_OPEN_LOG"] {
             let line = Data((url.absoluteString + "\n").utf8)
@@ -970,6 +1045,54 @@ struct PhoneChatReader {
     }
 }
 
+
+// Reads Claude's cache of the regular chat list in the background (see ChatBoardCore/ClaudeChatCache.swift), and
+// again only after its files change, at most every five seconds. Answers with the chats, or nil when the cache
+// can't be read; it says nothing when there was nothing new to read.
+final class ClaudeChatReader: @unchecked Sendable {
+    private let demoFile = demoRoot.map { $0 + "/claude-chats.json" }
+    private let queue = DispatchQueue(label: "chat-board.claude-chats", qos: .utility)
+    // Touched only on `queue`.
+    private var signature: String?
+    private var lastRead = Date.distantPast
+
+    func refresh(done: @escaping @MainActor ([Chat]?) -> Void) {
+        queue.async { [self] in
+            let now = Date()
+            let current = stamp()
+            guard current != signature, signature == nil || now.timeIntervalSince(lastRead) >= 5 else { return }
+            lastRead = now
+            let chats = read()
+            // A failed read is tried again on the next pass: the app may have been mid-write.
+            signature = chats == nil ? "" : current
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(chats) } }
+        }
+    }
+
+    // The cache's files with their sizes and dates: when none changed, neither did the list.
+    private func stamp() -> String {
+        if let demoFile { return "\(mtime(demoFile))" }
+        let manager = FileManager.default
+        let names = ((try? manager.contentsOfDirectory(atPath: claudeCacheDir)) ?? []).sorted()
+        return names.map { name -> String in
+            let attributes = try? manager.attributesOfItem(atPath: claudeCacheDir + "/" + name)
+            let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+            let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            return "\(name):\(size):\(date)"
+        }.joined(separator: "|")
+    }
+
+    private func read() -> [Chat]? {
+        if let demoFile {
+            // A demo with no file has no regular chats.
+            guard let data = FileManager.default.contents(atPath: demoFile) else { return [] }
+            return ((try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]).map(ClaudeChats.chats(rows:))
+        }
+        // Someone who has never opened Claude's Chat tab has no cache: that is no regular chats, not an error.
+        guard FileManager.default.fileExists(atPath: claudeCacheDir) else { return [] }
+        return ClaudeChatCache.chatRows(inFolder: claudeCacheDir).map(ClaudeChats.chats(rows:))
+    }
+}
 
 // Reads the open chats' transcripts in the background for search and the hover (see ChatBoardCore/Transcript.swift).
 // The first pass reads each file once; after that only lines added since. Only chats the board lists are read, so a

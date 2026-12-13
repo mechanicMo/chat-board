@@ -14,6 +14,52 @@ private func age(_ ms: Double) -> String {
     return hours < 48 ? "\(hours)h" : "\(hours / 24)d"
 }
 
+// A row's side bar. In the merged view a regular chat's is a line of dots, so the two kinds of chat tell apart
+// without spending a color on it: the colors stay for status (Mo picked this layout, 2026-12-12).
+struct SideBar: View {
+    let color: Color
+    let width: Double
+    var dotted = false
+
+    var body: some View {
+        if dotted {
+            DottedLine()
+                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round, dash: [0.01, width * 2.3]))
+                .frame(width: width)
+        } else {
+            RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: width)
+        }
+    }
+}
+
+struct DottedLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY + rect.width / 2))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - rect.width / 2))
+        return path
+    }
+}
+
+extension ChatSource {
+    var symbol: String {
+        switch self {
+        case .chat: "bubble.left"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+}
+
+extension Showing {
+    var symbol: String {
+        switch self {
+        case .chat: ChatSource.chat.symbol
+        case .code: ChatSource.code.symbol
+        case .both: "square.stack.3d.up"
+        }
+    }
+}
+
 struct ChatRow: View {
     let chat: Chat
     let isCurrent: Bool
@@ -42,6 +88,9 @@ struct ChatRow: View {
     // Set right after the chat moved (BoardModel.movedHere): a "Moved here" tag until it's opened, and a blue wash
     // that fades over about 5 s (Mo picked option B, 2026-12-11).
     var movedAt: Double? = nil
+    // Set in the merged view, where both kinds of chat are listed: the row shows which kind it is, and a regular
+    // chat's side bar is dotted.
+    var mark: ChatSource? = nil
     @State private var isHovered = false
     @State private var showsLeftOff = false
     @State private var washes = false
@@ -50,9 +99,8 @@ struct ChatRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 7 * scale) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(isCurrent ? Color.white.opacity(0.9) : chat.kind.color.opacity(isUnread ? 1 : 0.4))
-                .frame(width: 3 * max(scale, 0.67))
+            SideBar(color: isCurrent ? Color.white.opacity(0.9) : chat.kind.color.opacity(isUnread ? 1 : 0.4),
+                    width: 3 * max(scale, 0.67), dotted: mark == .chat)
             VStack(alignment: .leading, spacing: 1) {
                 // The time and, for a phone chat, a phone icon sit in their own column at the right, so the icon
                 // under the time never pushes the second line down (Mo, 2026-11-25).
@@ -104,6 +152,7 @@ struct ChatRow: View {
                     Spacer(minLength: 4)
                     VStack(alignment: .trailing, spacing: 4 * scale) {
                         HStack(spacing: 6) {
+                            if hasIcons && iconsBesideTime { icons }
                             if isUnread {
                                 Circle().fill(chat.kind.color).frame(width: 8 * scale, height: 8 * scale)
                             }
@@ -134,21 +183,7 @@ struct ChatRow: View {
                             }
                         }
                         .frame(height: 19 * scale)   // one title line tall, so the time lines up with the title
-                        if chat.isPhone || isPinned {
-                            HStack(spacing: 4 * scale) {
-                                if isPinned {
-                                    Image(systemName: "pin.fill")
-                                        .font(.system(size: 11 * scale))
-                                        .rotationEffect(.degrees(45))
-                                        .help("Pinned")
-                                }
-                                if chat.isPhone {
-                                    Image(systemName: "iphone")
-                                        .font(.system(size: 12 * scale))
-                                        .help("Started from your phone")
-                                }
-                            }
-                        }
+                        if hasIcons && !iconsBesideTime { icons }
                         // The chat's pull request, as plain text in an outline: the board's colors stay for status, and it
                         // borrows nothing from Claude's own icon. Merged or closed ones are dimmer.
                         if let pr = chat.pullRequest {
@@ -215,6 +250,42 @@ struct ChatRow: View {
                              barWidth: 3 * max(scale, 0.67), tint: isCurrent ? chat.kind.color : nil)] : []
         }
         .help(chat.line)
+    }
+
+    // The small marks under the time: starred, pinned, from the phone, by voice, and which kind of chat it is.
+    private var hasIcons: Bool { chat.isPhone || isPinned || chat.isVoice || chat.isStarred || mark != nil }
+    // A row with no second line keeps its marks beside the time, so it stays one line tall.
+    private var iconsBesideTime: Bool { chat.line.isEmpty && chat.pullRequest == nil && shortcut == nil }
+
+    private var icons: some View {
+        HStack(spacing: 4 * scale) {
+            if chat.isStarred {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 10.5 * scale))
+                    .help("Starred in Claude")
+            }
+            if isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 11 * scale))
+                    .rotationEffect(.degrees(45))
+                    .help("Pinned")
+            }
+            if chat.isPhone {
+                Image(systemName: "iphone")
+                    .font(.system(size: 12 * scale))
+                    .help("Started from your phone")
+            }
+            if chat.isVoice {
+                Image(systemName: "mic")
+                    .font(.system(size: 11 * scale))
+                    .help("A voice chat")
+            }
+            if let mark {
+                Image(systemName: mark.symbol)
+                    .font(.system(size: (mark == .chat ? 11 : 9.5) * scale, weight: .medium))
+                    .help(mark == .chat ? "A Claude chat" : "A Claude Code chat")
+            }
+        }
     }
 
     // Low priority chats never open it (Mo, 2026-12-11): only normal and high.
@@ -546,7 +617,7 @@ struct BoardView: View {
                 isPinned: chat.depth == 0 && board.isPinned(chat),
                 waitedTooLong: board.waitedTooLong(chat), leftOff: board.leftOff(chat),
                 previewHover: board.hoverPreview.map { chat.title.localizedCaseInsensitiveContains($0) } ?? false,
-                movedAt: board.movedHere[chat.id])
+                movedAt: board.movedHere[chat.id], mark: board.showing == .both ? chat.source : nil)
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
                 Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
@@ -658,7 +729,37 @@ struct BoardView: View {
                 .padding(.bottom, 4)
             }
         }
-        if !board.closed.isEmpty { closedToday }
+        if board.showing == .chat, board.chats.isEmpty {
+            Text(board.claudeChatsUnreadable ? "Claude's chat list can't be read right now."
+                 : board.claudeChatsChecked ? "No Claude chats yet." : "Reading Claude's chat list...")
+                .font(.system(size: 14)).foregroundStyle(.secondary).padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if board.showing == .both, board.quietCount > 0 { quietChats }
+        // Closed today lists Claude Code chats, so the Chat view leaves it out.
+        if board.showing != .chat, !board.closed.isEmpty { closedToday }
+    }
+
+    // The merged view leaves out regular chats with nothing new (ClaudeChats.showsInMerged). This line says how many,
+    // and a click lists them all in the Chat view.
+    @ViewBuilder
+    private var quietChats: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 12)
+            Text(board.quietCount == 1 ? "1 quiet Claude chat hidden" : "\(board.quietCount) quiet Claude chats hidden")
+                .font(.system(size: 13, weight: .semibold)).textCase(.uppercase)
+            Spacer(minLength: 4)
+            Image(systemName: ChatSource.chat.symbol).font(.system(size: 12))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .background(reportHit("quiet:show"))
+        .help("Claude chats with nothing new. Click to see them all in the Chat view.")
+        .padding(.top, 10)
     }
 
     // Chats archived in the last 24 hours, folded and dimmed at the bottom, so one closed too early is a click away.
@@ -750,7 +851,7 @@ struct BoardView: View {
             ChatRow(chat: chat, isCurrent: chat.id == board.currentId, isUnread: board.isUnread(chat),
                     isSelected: index == board.selected, scale: board.priority(of: .chat(chat.id)).scale,
                     shortcut: board.shortcutNumbers[chat.id], waitedTooLong: board.waitedTooLong(chat),
-                    leftOff: board.leftOff(chat))
+                    leftOff: board.leftOff(chat), mark: board.showing == .both ? chat.source : nil)
                 .background(GeometryReader { geometry in
                     Color.clear.preference(key: WindowFrames.self, value: [chat.id: geometry.frame(in: .global)])
                 })
@@ -761,30 +862,60 @@ struct BoardView: View {
     private var boardHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Counts sit beside the title when there's room, under it when the window is narrow.
+            // The selector keeps one spot whatever is listed, so switching never moves it from under the pointer.
+            // At the narrowest width the three buttons get slimmer, so the title is never broken onto two lines.
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Chats").font(.system(size: 20, weight: .bold))
-                    searchButton
-                    Spacer(minLength: 8)
-                    counts
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("Chats").font(.system(size: 20, weight: .bold))
-                        searchButton
-                    }
-                    counts
-                }
+                titleRow(spacing: 8, button: 30)
+                titleRow(spacing: 4, button: 24)
             }
+            counts
             Flow(spacing: 12) {
-                ForEach(Kind.allCases, id: \.self) { kind in
+                ForEach(legend, id: \.label) { item in
                     HStack(spacing: 3) {
-                        Circle().fill(kind.color).frame(width: 10, height: 10)
-                        Text(kind.label).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                        Circle().fill(item.kind.color).frame(width: 10, height: 10)
+                        Text(item.label).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
         }
+    }
+
+    // What the colors mean for the chats listed. A regular chat has only two states.
+    private var legend: [(kind: Kind, label: String)] {
+        board.showing == .chat
+            ? [(.yourMove, "New reply"), (.quiet, Kind.quiet.label)]
+            : Kind.reported.map { ($0, $0.label) }
+    }
+
+    // Which chats the board lists: Claude's regular chats, Claude Code's, or both. The first two sit in the order
+    // of Claude's own sidebar. Clicks arrive through the panel like every other click on the board (BoardModel.click).
+    private func titleRow(spacing: CGFloat, button: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: spacing) {
+            Text("Chats").font(.system(size: 20, weight: .bold)).lineLimit(1).fixedSize()
+            searchButton
+            Spacer(minLength: 0)
+            selector(button: button)
+        }
+    }
+
+    private func selector(button: CGFloat) -> some View {
+        HStack(spacing: 1) {
+            ForEach(Showing.allCases, id: \.self) { which in
+                Image(systemName: which.symbol)
+                    .font(.system(size: which == .code ? 10.5 : 12, weight: .medium))
+                    .foregroundStyle(board.showing == which ? Color.primary : Color.secondary)
+                    .frame(width: button, height: 21)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(board.showing == which ? 0.18 : 0)))
+                    .contentShape(Rectangle())
+                    .background(reportHit("view:" + which.rawValue))
+                    .background(reportFrame("view:" + which.rawValue))
+                    .help(which.label)
+                    .accessibilityLabel(which.label)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
+        .fixedSize()
     }
 
     var body: some View {
@@ -857,10 +988,12 @@ struct BoardView: View {
     }
 
     private var counts: some View {
-        Text("\(board.chats.filter { $0.kind == .question }.count) questions · \(board.chats.filter { $0.kind == .yourMove }.count) your move · \(board.chats.filter { $0.kind == .ready }.count) ready")
+        // Two lines on a narrow board: the merged view's line is longer and its last count was being cut off.
+        Text(ClaudeChats.countsLine(board.chats, showing: board.showing))
             .font(.system(size: 14))
             .foregroundStyle(.secondary)
-            .lineLimit(1)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -954,7 +1087,16 @@ final class ClaudeDock: NSObject, NSWindowDelegate {
     private var observer: AXObserver?
     private var watchedWindow: AXUIElement?
     private var watchedPid: pid_t = 0
-    private var isAdjusting = false
+    // True only while the board is setting its own frame, so that change isn't taken for a drag.
+    private var settingPanel = false
+    // When the board last moved Claude's window. For a moment after that, news of Claude moving is our own move
+    // coming back, and Claude may not have finished it, so it isn't acted on until that moment has passed.
+    private var lastFit = Date.distantPast
+    private static let echoTime = 0.3
+    private var lookAgain: DispatchWorkItem?
+    // Claude is squared up beside the board once it has stopped moving, not while it is being dragged.
+    private var squareUp: DispatchWorkItem?
+    private static let settleTime = 0.25
     private let geometry = DockGeometry(minPanelWidth: 200)
 
     init(panel: NSPanel) {
@@ -969,7 +1111,14 @@ final class ClaudeDock: NSObject, NSWindowDelegate {
         }
     }
 
-    private var area: NSRect { (panel.screen ?? NSScreen.main)?.visibleFrame ?? .zero }
+    // CHAT_BOARD_SCREEN=<name>: the screen to live on, by the name System Settings shows for it. The end-to-end
+    // tests use it to run on a screen nobody is watching. Unset, or no such screen: the screen the board is on.
+    static var namedScreen: NSScreen? {
+        guard let name = ProcessInfo.processInfo.environment["CHAT_BOARD_SCREEN"], !name.isEmpty else { return nil }
+        return NSScreen.screens.first { $0.localizedName == name }
+    }
+
+    private var area: NSRect { (Self.namedScreen ?? panel.screen ?? NSScreen.main)?.visibleFrame ?? .zero }
 
     // Pins the board to the left edge and fits Claude beside it.
     func dock() {
@@ -981,9 +1130,9 @@ final class ClaudeDock: NSObject, NSWindowDelegate {
     private func setPanel(width: CGFloat) {
         let frame = geometry.panelFrame(width: width, area: area)
         if panel.frame != frame {
-            isAdjusting = true
+            settingPanel = true
             panel.setFrame(frame, display: true)
-            isAdjusting = false
+            settingPanel = false
         }
     }
 
@@ -992,9 +1141,14 @@ final class ClaudeDock: NSObject, NSWindowDelegate {
         geometry.panelSizeForResize(to: size, area: area)
     }
 
+    // Every step of a drag on the board's edge moves Claude too, the last step included.
     func windowDidResize(_ notification: Notification) {
-        guard !isAdjusting else { return }
+        guard !settingPanel else { return }
         setPanel(width: panel.frame.width)
+        fitClaude()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
         fitClaude()
     }
 
@@ -1038,24 +1192,36 @@ final class ClaudeDock: NSObject, NSWindowDelegate {
         guard panel.isVisible, let window = claudeWindow(), !isFullScreen(window) else { return }
         let target = geometry.claudeFrame(panelWidth: panel.frame.width, area: area)
         guard geometry.needsMove(frame(of: window), to: target) else { return }
-        isAdjusting = true
+        lastFit = Date()
         var point = DockGeometry.axOrigin(of: target, primaryHeight: primaryHeight)
         var size = CGSize(width: target.width, height: target.height)
         if let position = AXValueCreate(.cgPoint, &point) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) }
         if let extent = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.isAdjusting = false }
+    }
+
+    private func after(_ seconds: Double, replacing old: DispatchWorkItem?, _ work: @escaping @MainActor () -> Void) -> DispatchWorkItem {
+        old?.cancel()
+        let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        return item
     }
 
     // When you resize Claude, the board takes whatever width is left, then Claude is squared up beside it.
     fileprivate func claudeChanged() {
-        guard !isAdjusting, panel.isVisible, let window = claudeWindow(), !isFullScreen(window), let now = frame(of: window) else {
-            attach()
+        attach()
+        // While the board's own edge is being dragged the board leads, and Claude is moved at every step.
+        guard panel.isVisible, !panel.inLiveResize else { return }
+        let wait = Self.echoTime - Date().timeIntervalSince(lastFit)
+        if wait > 0 {
+            // Most likely our own move coming back. Look once it has landed, so a real change made in the
+            // meantime is still picked up instead of being lost.
+            lookAgain = after(wait + 0.02, replacing: lookAgain) { [weak self] in self?.claudeChanged() }
             return
         }
+        guard let window = claudeWindow(), !isFullScreen(window), let now = frame(of: window) else { return }
         let width = geometry.panelWidth(afterClaudeMovedTo: now, area: area)
         if geometry.panelNeedsResize(current: panel.frame.width, wanted: width) { setPanel(width: width) }
-        fitClaude()
-        attach()
+        squareUp = after(Self.settleTime, replacing: squareUp) { [weak self] in self?.fitClaude() }
     }
 
     // What docking can see, written where it can be read back when docking misbehaves.
@@ -1504,6 +1670,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "controls": board.controlsInWindow.mapValues(screen),
             "hits": board.hitsInWindow.mapValues(screen),
             "openGroup": board.openGroupId ?? "",
+            "showing": board.showing.rawValue,
+            "quiet": board.quietCount,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state) {
             try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -1595,11 +1763,34 @@ func checkClaude() -> Int32 {
     return mic != nil && find != nil ? 0 : 1
 }
 
+func checkClaudeChats() -> Int32 {
+    let folder = home + "/Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.leveldb"
+    let started = Date()
+    guard let rows = ClaudeChatCache.chatRows(inFolder: folder) else {
+        print("FAIL: Claude's chat cache couldn't be read at \(folder)")
+        return 1
+    }
+    let chats = ClaudeChats.chats(rows: rows)
+    let now = Date().timeIntervalSince1970 * 1000
+    let merged = chats.filter { ClaudeChats.showsInMerged($0, layout: BoardLayout(), now: now) }
+    let newest = chats.map(\.activeAt).max() ?? 0
+    print("rows \(rows.count), chats \(chats.count), new replies \(chats.filter { $0.kind == .yourMove }.count), "
+          + "voice \(chats.filter(\.isVoice).count), starred \(chats.filter(\.isStarred).count), "
+          + "in a Claude project \(chats.filter { $0.claudeProject != nil }.count), with a summary \(chats.filter { !$0.summary.isEmpty }.count), "
+          + "shown in the merged view \(merged.count)")
+    print("newest chat active \(Int((now - newest) / 60000)) min ago; read in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+    return chats.isEmpty ? 1 : 0
+}
+
 @MainActor
 private func snapshot(to path: String, width: Double, height: Double, search: String?, project: String? = nil,
                       expand: String? = nil, notice: String? = nil, closedOpen: Bool = false, hover: String? = nil,
-                      moved: String? = nil) {
+                      moved: String? = nil, showing: Showing? = nil, click: String? = nil) {
     let board = BoardModel()
+    // The regular chats are read in the background too.
+    let checked = Date().addingTimeInterval(10)
+    while !board.claudeChatsChecked, Date() < checked { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    if let showing { board.preview(showing) }
     board.closedOpen = closedOpen
     board.hoverPreview = hover
     if let moved { board.previewMoved(moved) }
@@ -1618,6 +1809,16 @@ private func snapshot(to path: String, width: Double, height: Double, search: St
     window.contentView = view
     view.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    // `--click <key>` clicks the middle of one of the board's own click targets (a selector segment "view:chat",
+    // the quiet line "quiet:show", a card "group:<id>") the way the panel does, then draws what that left.
+    if let click {
+        if let frame = board.hitsInWindow[click] {
+            board.click(at: CGPoint(x: frame.midX, y: frame.midY))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        } else {
+            print("no click target named \(click); the board has: \(board.hitsInWindow.keys.sorted().joined(separator: ", "))")
+        }
+    }
     guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
     view.cacheDisplay(in: view.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
@@ -1631,6 +1832,11 @@ struct ChatBoardApp {
         // microphone button and the Find menu item the shortcuts press. Run it after a Claude update.
         if CommandLine.arguments.contains("--check-claude") {
             exit(MainActor.assumeIsolated { checkClaude() })
+        }
+        // `ChatBoard --check-chats` reads Claude's cache of the regular chat list once and prints counts only (no
+        // titles), to check the reader still understands the cache after a Claude update.
+        if CommandLine.arguments.contains("--check-chats") {
+            exit(checkClaudeChats())
         }
         // `ChatBoard --find-buttons` lists Claude's buttons, to find the ones Chat Board presses.
         if CommandLine.arguments.contains("--find-buttons") {
@@ -1650,7 +1856,9 @@ struct ChatBoardApp {
                 snapshot(to: arguments[flag + 1], width: width, height: height, search: search, project: project, expand: expand,
                          notice: notice, closedOpen: arguments.contains("--closed"),
                          hover: arguments.firstIndex(of: "--hover").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil },
-                         moved: arguments.firstIndex(of: "--moved").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+                         moved: arguments.firstIndex(of: "--moved").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil },
+                         showing: arguments.firstIndex(of: "--view").flatMap { arguments.indices.contains($0 + 1) ? Showing(rawValue: arguments[$0 + 1]) : nil },
+                         click: arguments.firstIndex(of: "--click").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
             }
             return
         }

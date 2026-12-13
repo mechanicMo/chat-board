@@ -4,13 +4,15 @@
 // opened (CHAT_BOARD_OPEN_LOG), and where both windows sit on screen.
 //
 // It takes over the keyboard and mouse while it runs, so it runs on a machine nobody is using. Every posted event
-// first checks that the stand-in or the board is in front, and the run stops if anything else is, so keystrokes
-// can never land in some other app. Run it through scripts/e2e.sh, which builds the three apps.
+// first checks that the stand-in or the board is in front, and every click that one of their windows is the top one
+// under the pointer, so keystrokes and clicks can never land in some other app. Run it through scripts/e2e.sh, which builds the three apps.
 //
 //   E2E_DIR=<folder> with demo/, board.app, standin.app inside; results go to <folder>/results.txt, then DONE.
 
 import AppKit
 import ApplicationServices
+import AVFoundation
+import ScreenCaptureKit
 
 // MARK: Setup
 
@@ -38,6 +40,8 @@ func say(_ line: String) {
 struct Failure: Error { let message: String }
 // Stops the whole run: the machine isn't in a state where any later test could mean anything.
 struct Abort: Error { let message: String }
+// Another app took the front, so the next key or click would have gone to it. Nothing was sent.
+struct Interrupted: Error { let app: String }
 
 func check(_ condition: Bool, _ message: @autoclosure () -> String) throws {
     if !condition { throw Failure(message: message()) }
@@ -89,6 +93,9 @@ struct BoardState {
         hits.filter { $0.key.hasPrefix(prefix) && !$0.value.isNull }.sorted { $0.value.minY < $1.value.minY }.first.map { ($0.key, $0.value) }
     }
     var openGroup: String { raw["openGroup"] as? String ?? "" }
+    // Which chats the board lists: "chat", "code" or "both"; and how many regular chats the merged view leaves out.
+    var showing: String { raw["showing"] as? String ?? "" }
+    var quiet: Int { raw["quiet"] as? Int ?? -1 }
 }
 
 func rect(_ value: Any?) -> CGRect {
@@ -190,6 +197,7 @@ func quit(_ id: String) {
 func startStandIn(mic: Bool = true, chats: [String] = []) throws {
     quit(standInId)
     var environment = ["STANDIN_LOG": standInLog]
+    if let screenName { environment["STANDIN_SCREEN"] = screenName }
     if !mic { environment["STANDIN_NO_MIC"] = "1" }
     if !chats.isEmpty, let data = try? JSONSerialization.data(withJSONObject: chats) {
         environment["STANDIN_CHATS"] = String(decoding: data, as: UTF8.self)
@@ -204,10 +212,12 @@ func startStandIn(mic: Bool = true, chats: [String] = []) throws {
 
 func startBoard() throws {
     quit(boardId)
-    try launch(boardApp, environment: [
+    var environment = [
         "CHAT_BOARD_DEMO": demoDir, "CHAT_BOARD_TARGET": standInId,
         "CHAT_BOARD_STATE": statePath, "CHAT_BOARD_OPEN_LOG": openLog,
-    ])
+    ]
+    if let screenName { environment["CHAT_BOARD_SCREEN"] = screenName }
+    try launch(boardApp, environment: environment)
     guard waitFor(10, { running(boardId) != nil && board().visible }) else {
         throw Abort(message: "the board never showed beside the stand-in")
     }
@@ -251,22 +261,64 @@ func standInWindow() -> CGRect {
     return CGRect(origin: point, size: extent)
 }
 
-// The screen's usable area (no menu bar or Dock) in top-left coordinates.
+// E2E_SCREEN=<name>: the screen the run happens on, by the name System Settings shows for it (on the test Mac, a
+// virtual screen, so the run stays off the screen someone is watching). Unset: the main screen.
+let screenName = env["E2E_SCREEN"].flatMap { $0.isEmpty ? nil : $0 }
+func testScreen() -> NSScreen? {
+    guard let screenName else { return NSScreen.screens.first }
+    return NSScreen.screens.first { $0.localizedName == screenName }
+}
+
+// The test screen's usable area (no menu bar or Dock) in top-left coordinates, which count from the main screen's top.
 func usableArea() -> CGRect {
-    guard let screen = NSScreen.screens.first else { return .null }
+    guard let screen = testScreen(), let primary = NSScreen.screens.first else { return .null }
     let visible = screen.visibleFrame
-    return CGRect(x: visible.minX, y: screen.frame.height - visible.maxY, width: visible.width, height: visible.height)
+    return CGRect(x: visible.minX, y: primary.frame.height - visible.maxY, width: visible.width, height: visible.height)
 }
 
 // MARK: Posting input, guarded
 
 var allowedFront: Set<String> = [standInId, boardId]
 
+// The last app outside the test that came to the front, however briefly: a browser another job opens and closes
+// takes the front for a second and hands it back, and a click or drag in that second goes nowhere.
+var disturbedBy: String?
+let frontWatch = NSWorkspace.shared.notificationCenter.addObserver(
+    forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+    let app = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier ?? "none"
+    if !allowedFront.contains(app) { disturbedBy = app }
+}
+
 func guardFront() throws {
     let front = frontId() ?? "none"
-    guard allowedFront.contains(front) else {
-        throw Abort(message: "\(front) came to the front mid-run, so the run stopped before typing into it")
+    guard allowedFront.contains(front) else { throw Interrupted(app: front) }
+}
+
+// The name of whatever other than the two test apps is on top at this point of the screen, if anything is. On a shared machine
+// another job's browser can open over the board while the stand-in is still the front app, and a click there would
+// land in that browser.
+func strangerAt(_ point: CGPoint) -> String? {
+    let ours = Set([running(standInId), running(boardId)].compactMap { $0?.processIdentifier })
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    // Front to back. Ordinary app windows are layer 0; the menu bar, the Dock and overlays sit on other layers.
+    for window in windows {
+        guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
+              let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.contains(point),
+              let owner = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
+        if ours.contains(owner) { return nil }
+        if (window[kCGWindowLayer as String] as? Int) == 0 { return window[kCGWindowOwnerName as String] as? String ?? "another app" }
     }
+    // Neither test window is there at all: the desktop, which belongs to Finder (a row below the fold reports a
+    // frame past the bottom of the board, and a press there brings Finder forward).
+    return "the desktop"
+}
+
+// Before any click, drag or scroll: the point has one of the two test windows on top, and (in the tests) one of the
+// two apps is in front. The tour only moves the mouse, so it asks for the first alone.
+var pointerOnly = false
+func guardPointer(_ point: CGPoint) throws {
+    if !pointerOnly { try guardFront() }
+    if let other = strangerAt(point) { throw Interrupted(app: other + " (its window is over that spot)") }
 }
 
 let source = CGEventSource(stateID: .hidSystemState)
@@ -301,7 +353,7 @@ func mouse(_ type: CGEventType, _ point: CGPoint, button: CGMouseButton = .left)
 }
 
 func click(_ point: CGPoint) throws {
-    try guardFront()
+    try guardPointer(point)
     mouse(.mouseMoved, point)
     pause(0.05)
     mouse(.leftMouseDown, point)
@@ -311,7 +363,7 @@ func click(_ point: CGPoint) throws {
 }
 
 func rightClick(_ point: CGPoint) throws {
-    try guardFront()
+    try guardPointer(point)
     mouse(.mouseMoved, point)
     pause(0.05)
     mouse(.rightMouseDown, point, button: .right)
@@ -320,18 +372,19 @@ func rightClick(_ point: CGPoint) throws {
     pause(0.5)
 }
 
-func drag(from start: CGPoint, to end: CGPoint) throws {
-    try guardFront()
+// `steps` moves, `stepPause` apart, then the button stays down for `hold` before it is let go.
+func drag(from start: CGPoint, to end: CGPoint, steps: Int = 12, stepPause: Double = 0.03, hold: Double = 0.1) throws {
+    try guardPointer(start)
     mouse(.mouseMoved, start)
     pause(0.05)
     mouse(.leftMouseDown, start)
     pause(0.1)
-    for step in 1...12 {
-        let t = Double(step) / 12
+    for step in 1...steps {
+        let t = Double(step) / Double(steps)
         mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
-        pause(0.03)
+        pause(stepPause)
     }
-    pause(0.1)
+    pause(hold)
     mouse(.leftMouseUp, end)
     pause(0.6)
 }
@@ -339,7 +392,7 @@ func drag(from start: CGPoint, to end: CGPoint) throws {
 // Presses at `start`, drags to `hold` and keeps the button down there for `seconds`, then drags to wherever `then`
 // says (asked only after the hold, since the board may have changed under the pointer) and lets go.
 func dragHolding(from start: CGPoint, hold: CGPoint, seconds: Double, then: () throws -> CGPoint) throws {
-    try guardFront()
+    try guardPointer(start)
     mouse(.mouseMoved, start)
     pause(0.05)
     mouse(.leftMouseDown, start)
@@ -370,6 +423,17 @@ func blankSpot() -> CGPoint {
     return CGPoint(x: panel.midX, y: panel.maxY - 25)
 }
 
+// A spot on the board that no row, card or button covers, for dropping something "outside everything". Below the
+// list when the list ends above the bottom of the board; on a short screen the list runs to the bottom, so the
+// counts line under the title is used instead (found 2026-12-12 on a 1080-point screen: the old spot had a row on it).
+func emptySpot() -> CGPoint {
+    let state = board()
+    let below = blankSpot()
+    let taken = state.rows.contains { $0.frame.contains(below) } || state.hits.values.contains { $0.contains(below) }
+    guard taken, let selector = state.hits["view:code"], !selector.isNull else { return below }
+    return CGPoint(x: state.panel.midX, y: selector.maxY + 14)
+}
+
 // Types a short word and checks it reached the stand-in's message box and nothing reached the board.
 func assertTypingGoesToStandIn(_ context: String) throws {
     let word = ["kiwi", "lemon", "mango", "plum"].randomElement()!
@@ -387,6 +451,22 @@ struct Test { let group: String; let name: String; let body: () throws -> Void }
 var tests: [Test] = []
 func test(_ group: String, _ name: String, _ body: @escaping () throws -> Void) { tests.append(Test(group: group, name: name, body: body)) }
 
+// Scrolls the board's list back to its top if a test left it scrolled, then takes the pointer off the board.
+func scrollBoardToTop() throws {
+    let state = board()
+    guard let header = state.hits["view:code"], !header.isNull,
+          state.rows.contains(where: { !$0.frame.isNull && $0.frame.minY < header.maxY }) else { return }
+    let middle = CGPoint(x: state.panel.midX, y: state.panel.midY)
+    try guardPointer(middle)
+    mouse(.mouseMoved, middle)
+    for _ in 0..<6 {
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: 2000, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        pause(0.08)
+    }
+    mouse(.mouseMoved, CGPoint(x: standInWindow().midX, y: standInWindow().midY))
+    pause(0.4)
+}
+
 // Puts both apps back to a known state between tests: search closed, stand-in in front, board showing.
 func reset() throws {
     allowedFront = [standInId, boardId]
@@ -395,6 +475,17 @@ func reset() throws {
     try focusStandIn()
     if board().isSearching { try press(.escape) }
     _ = waitFor(2) { !board().isSearching && board().visible }
+    // A test cut short by another app can leave a project page open; every test starts on the full list.
+    if !board().openGroup.isEmpty, let banner = board().hit("home:banner") {
+        try click(center(banner.frame))
+        _ = waitFor(3) { board().openGroup.isEmpty }
+    }
+    try scrollBoardToTop()
+    // Every test starts on the Claude Code chats, whatever the one before left showing.
+    if board().showing != "code", let code = board().hits["view:code"] {
+        try click(center(code))
+        _ = waitFor(3) { board().showing == "code" }
+    }
     try focusStandIn()
 }
 
@@ -411,14 +502,18 @@ test("docking", "the board sits at the left edge and the stand-in fills the rest
     try check(abs(other.height - area.height) <= 2, "stand-in height \(other.height), screen \(area.height)")
 }
 
-test("docking", "dragging the board wider makes the stand-in narrower") {
+test("docking", "dragging the board wider makes the stand-in narrower, and opens no chat") {
     let area = usableArea()
     let before = board().panel
     let y = before.midY
+    let opened = openedLinks().count
     try drag(from: CGPoint(x: before.maxX - 1, y: y), to: CGPoint(x: before.maxX + 119, y: y))
     _ = waitFor(3) { abs(board().panel.width + standInWindow().width - area.width) <= 2 && board().panel.width > before.width + 60 }
     let after = board().panel, other = standInWindow()
     try check(after.width > before.width + 60, "board width went \(before.width) -> \(after.width) after a 120 pt drag")
+    // The press that starts the resize lands on a row; it must not count as a click on it.
+    pause(0.5)
+    try check(openedLinks().count == opened, "resizing by the edge opened \(openedLinks().last ?? "a chat")")
     try check(abs(after.width + other.width - area.width) <= 2, "widths \(after.width) + \(other.width) != \(area.width)")
     try check(abs(other.minX - after.maxX) <= 2, "stand-in starts at \(other.minX), board ends at \(after.maxX)")
 }
@@ -433,6 +528,41 @@ test("docking", "dragging the stand-in's left edge makes the board narrower") {
     try check(after.width < before.width - 50, "board width went \(before.width) -> \(after.width) after the stand-in grew 100 pt")
     try check(abs(after.width + now.width - area.width) <= 2, "widths \(after.width) + \(now.width) != \(area.width)")
 }
+
+// A drag can be over in a tenth of a second, or stop and be held. Each of these once left the two windows apart,
+// because the board stopped listening for a fixed 0.3 s after it moved the other window.
+func boardEdgeDrag(_ name: String, by distance: CGFloat, steps: Int, stepPause: Double, hold: Double) {
+    test("docking", name) {
+        let area = usableArea()
+        let before = board().panel
+        try drag(from: CGPoint(x: before.maxX - 1, y: before.midY), to: CGPoint(x: before.maxX - 1 + distance, y: before.midY),
+                 steps: steps, stepPause: stepPause, hold: hold)
+        _ = waitFor(3) { abs(board().panel.width - before.width - distance) <= 4 && abs(board().panel.width + standInWindow().width - area.width) <= 2 }
+        let after = board().panel, other = standInWindow()
+        try check(abs(after.width - before.width - distance) <= 4, "board width went \(before.width) -> \(after.width) after a \(distance) pt drag")
+        try check(abs(after.width + other.width - area.width) <= 2, "widths \(after.width) + \(other.width) != \(area.width)")
+        try check(abs(other.minX - after.maxX) <= 2, "stand-in starts at \(other.minX), board ends at \(after.maxX)")
+    }
+}
+boardEdgeDrag("a quick drag of the board's edge, let go at once, takes the stand-in with it", by: 90, steps: 4, stepPause: 0.02, hold: 0.02)
+boardEdgeDrag("a quick drag of the board's edge, then held, stays where it was dragged", by: -90, steps: 4, stepPause: 0.02, hold: 0.7)
+
+func standInEdgeDrag(_ name: String, by distance: CGFloat, steps: Int, stepPause: Double, hold: Double) {
+    test("docking", name) {
+        let area = usableArea()
+        let before = board().panel
+        let other = standInWindow()
+        try drag(from: CGPoint(x: other.minX + 1, y: other.midY), to: CGPoint(x: other.minX + 1 + distance, y: other.midY),
+                 steps: steps, stepPause: stepPause, hold: hold)
+        _ = waitFor(3) { abs(board().panel.width - before.width - distance) <= 4 && abs(board().panel.width + standInWindow().width - area.width) <= 2 }
+        let after = board().panel, now = standInWindow()
+        try check(abs(after.width - before.width - distance) <= 4, "board width went \(before.width) -> \(after.width) after the stand-in's edge moved \(distance) pt")
+        try check(abs(after.width + now.width - area.width) <= 2, "widths \(after.width) + \(now.width) != \(area.width)")
+        try check(abs(now.minX - after.maxX) <= 2, "stand-in starts at \(now.minX), board ends at \(after.maxX)")
+    }
+}
+standInEdgeDrag("a quick drag of the stand-in's left edge, let go at once, takes the board with it", by: 90, steps: 4, stepPause: 0.02, hold: 0.02)
+standInEdgeDrag("a quick drag of the stand-in's left edge, then held, takes the board with it", by: -90, steps: 4, stepPause: 0.02, hold: 0.7)
 
 // Front-to-back position of a window among normal-layer windows on screen (0 = frontmost), or nil.
 func stackIndex(_ match: ([String: Any]) -> Bool) -> Int? {
@@ -807,8 +937,13 @@ test("groups", "dropping a loose chat on a card adds it to that project") {
 }
 
 test("groups", "dropping a loose chat on another loose chat makes a new group of the two") {
+    guard looseOnBoard().count >= 2 else { throw Failure(message: "need two loose chats on the board") }
+    // On a short screen the loose chats sit below the fold.
+    _ = try scrollIntoView("the two loose chats") {
+        let loose = looseOnBoard()
+        return loose.count >= 2 ? loose[0].frame.union(loose[1].frame) : nil
+    }
     let loose = looseOnBoard()
-    guard loose.count >= 2 else { throw Failure(message: "need two loose chats on the board") }
     let pair = [loose[0], loose[1]]
     try drag(from: center(pair[1].frame), to: center(pair[0].frame))
     try check(waitFor(3) {
@@ -817,12 +952,13 @@ test("groups", "dropping a loose chat on another loose chat makes a new group of
     }, "the two chats aren't in one new group")
 }
 
-test("groups", "dragging a chat out of its card to below everything takes it out of its project") {
+test("groups", "dragging a chat out of its card to a spot outside everything takes it out of its project") {
     let containers = savedLayout().containers
     guard let row = board().rows.first(where: { $0.depth == 0 && (containers[$0.id] ?? "").hasPrefix("group:") }) else {
         throw Failure(message: "no chat showing inside a card")
     }
-    try drag(from: center(row.frame), to: blankSpot())
+    let spot = emptySpot()
+    try drag(from: center(row.frame), to: spot)
     try check(waitFor(3) { savedLayout().containers[row.id] == "top" }, "\(row.title) is in \(savedLayout().containers[row.id] ?? "nothing"), not the top level")
 }
 
@@ -849,6 +985,107 @@ test("config", "an unreadable config.json hides every chat and says so, and fixi
     try check(waitFor(5) { !board().rows.isEmpty }, "chats didn't come back once the config was fixed")
 }
 
+// Regular Claude chats and the selector (Chat / Code / Both). The made-up regular chats come from demo/make-demo.py.
+
+func regularRows() -> [Row] { board().rows.filter { $0.id.hasPrefix("chat:") } }
+func codeRows() -> [Row] { board().rows.filter { !$0.id.hasPrefix("chat:") } }
+
+// How many regular chats the demo holds.
+func demoRegularCount() -> Int {
+    guard let data = FileManager.default.contents(atPath: demoDir + "/claude-chats.json"),
+          let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return 0 }
+    return rows.count
+}
+
+func show(_ which: String) throws {
+    guard let segment = board().hits["view:" + which], !segment.isNull else {
+        throw Failure(message: "the board didn't report its \(which) selector button")
+    }
+    try click(center(segment))
+    try check(waitFor(3) { board().showing == which }, "clicking the \(which) button left the board showing \(board().showing)")
+}
+
+// Turns the scroll wheel over the board until `frame()` is inside the panel, for things below the fold.
+func scrollIntoView(_ what: String, _ frame: () -> CGRect?) throws -> CGRect {
+    let panel = board().panel
+    for _ in 0..<40 {
+        if let found = frame(), !found.isNull, found.minY > panel.minY + 90, found.maxY < panel.maxY - 10 { return found }
+        try guardPointer(CGPoint(x: panel.midX, y: panel.midY))
+        mouse(.mouseMoved, CGPoint(x: panel.midX, y: panel.midY))
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: -240, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        pause(0.25)
+    }
+    throw Failure(message: "\(what) never scrolled into view")
+}
+
+test("views", "the board starts on Claude Code chats and lists no regular chat") {
+    try check(board().showing == "code", "a fresh board shows \(board().showing)")
+    try check(regularRows().isEmpty, "regular chats listed in the Claude Code view: \(regularRows().map(\.title))")
+    try check(!codeRows().isEmpty, "no Claude Code chats listed")
+    try check(demoRegularCount() > 0, "the demo has no regular chats, so these tests would prove nothing")
+}
+
+test("views", "the Chat button lists every regular chat and only those, and the keyboard stays with the stand-in") {
+    try show("chat")
+    try check(waitFor(3) { regularRows().count == demoRegularCount() },
+              "the Chat view lists \(regularRows().count) regular chats of \(demoRegularCount())")
+    try check(codeRows().isEmpty, "Claude Code chats listed in the Chat view: \(codeRows().map(\.title))")
+    try assertTypingGoesToStandIn("after clicking the Chat button")
+}
+
+test("views", "the Both button lists Claude Code chats plus only the regular chats that need you or are fresh") {
+    let code = codeRows().count
+    try show("both")
+    try check(waitFor(3) { !regularRows().isEmpty }, "no regular chat in the merged view")
+    let titles = Set(regularRows().map(\.title))
+    try check(titles.contains("Gift ideas for a ten year old"), "a regular chat from the last hour is missing: \(titles.sorted())")
+    try check(titles.contains("Sourdough starter keeps collapsing"), "a regular chat with a new reply is missing: \(titles.sorted())")
+    try check(!titles.contains("Fixing a squeaky door"), "a read regular chat from two weeks ago is listed")
+    try check(!titles.contains("Explain compound interest simply"), "a new reply older than three days is listed")
+    try check(codeRows().count == code, "the merged view lists \(codeRows().count) Claude Code chats, the Claude Code view \(code)")
+    try check(board().quiet == demoRegularCount() - regularRows().count,
+              "the board says \(board().quiet) are hidden; \(demoRegularCount()) regular chats, \(regularRows().count) listed")
+    try check(board().quiet > 0, "nothing was left out of the merged view")
+}
+
+test("views", "clicking a regular chat opens it at Claude's address for a chat, and a Claude Code chat at its session's") {
+    try show("both")
+    guard let regular = regularRows().first(where: { !$0.frame.isNull && board().panel.contains($0.frame) }) else {
+        throw Failure(message: "no regular chat on screen in the merged view")
+    }
+    var opened = openedLinks().count
+    try click(center(regular.frame))
+    try check(waitFor(2) { openedLinks().count > opened }, "no link was opened for \(regular.title)")
+    try check(openedLinks().last == "claude://claude.ai/chat/" + regular.localId, "opened \(openedLinks().last ?? "") for \(regular.title)")
+    try check(!regular.localId.hasPrefix("chat:"), "the link would carry the board's own id: \(regular.localId)")
+    guard let coded = codeRows().first(where: { !$0.frame.isNull && board().panel.contains($0.frame) }) else {
+        throw Failure(message: "no Claude Code chat on screen in the merged view")
+    }
+    opened = openedLinks().count
+    try click(center(coded.frame))
+    try check(waitFor(2) { openedLinks().count > opened }, "no link was opened for \(coded.title)")
+    try check(openedLinks().last == "claude://claude.ai/epitaxy/" + coded.localId, "opened \(openedLinks().last ?? "") for \(coded.title)")
+    try assertTypingGoesToStandIn("after opening a regular chat")
+}
+
+test("views", "the quiet line at the bottom of the merged view lists every regular chat when clicked") {
+    try show("both")
+    let line = try scrollIntoView("the quiet chats line") { board().hits["quiet:show"] }
+    try click(center(line))
+    try check(waitFor(3) { board().showing == "chat" }, "clicking the quiet line left the board showing \(board().showing)")
+    try check(waitFor(3) { regularRows().count == demoRegularCount() }, "lists \(regularRows().count) regular chats of \(demoRegularCount())")
+}
+
+test("views", "the view chosen survives a restart, and the Code button puts the board back") {
+    try show("both")
+    try startBoard()
+    try check(waitFor(5) { board().showing == "both" }, "after a restart the board shows \(board().showing)")
+    try check(waitFor(5) { !regularRows().isEmpty }, "after a restart the merged view lists no regular chat")
+    try focusStandIn()
+    try show("code")
+    try check(waitFor(3) { regularRows().isEmpty }, "regular chats still listed after the Code button: \(regularRows().map(\.title))")
+}
+
 // MARK: Run
 
 func preflight() throws {
@@ -857,9 +1094,44 @@ func preflight() throws {
     guard AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary) else {
         throw Abort(message: "this runner doesn't have Accessibility (System Settings > Privacy & Security > Accessibility)")
     }
-    let session = (CGSessionCopyCurrentDictionary() as? [String: Any]) ?? [:]
-    if (session["CGSSessionScreenIsLocked"] as? Bool) == true || (session["CGSSessionScreenIsLocked"] as? Int) == 1 {
-        throw Abort(message: "the screen is locked, so no key or click can reach an app")
+    // A Mac whose lock asks for no password still sits behind the lock screen after a restart (the test Mac does,
+    // after its nightly reboot). What a person would do there is move the mouse, tap a key or click, so the runner
+    // does the same: a mouse move, a tap of Shift, then a click on the empty middle of the menu bar. None of it
+    // types anything, so where a password really is required the screen stays locked and the run stops as before.
+    func isLocked() -> Bool {
+        let session = (CGSessionCopyCurrentDictionary() as? [String: Any]) ?? [:]
+        return (session["CGSSessionScreenIsLocked"] as? Bool) == true || (session["CGSSessionScreenIsLocked"] as? Int) == 1
+    }
+    if isLocked() {
+        say("the screen is locked: trying a mouse move, a Shift tap and a click to wake it")
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        let spot = CGPoint(x: screen.midX, y: screen.minY + 3)
+        for attempt in 0..<3 where isLocked() {
+            mouse(.mouseMoved, CGPoint(x: spot.x + CGFloat(attempt * 20), y: spot.y + 40))
+            pause(0.3)
+            CGEvent(keyboardEventSource: source, virtualKey: 56, keyDown: true)?.post(tap: .cghidEventTap)
+            pause(0.05)
+            CGEvent(keyboardEventSource: source, virtualKey: 56, keyDown: false)?.post(tap: .cghidEventTap)
+            if waitFor(3, { !isLocked() }) { break }
+            mouse(.mouseMoved, spot)
+            pause(0.1)
+            mouse(.leftMouseDown, spot)
+            pause(0.05)
+            mouse(.leftMouseUp, spot)
+            _ = waitFor(4) { !isLocked() }
+        }
+        guard !isLocked() else {
+            throw Abort(message: "the screen is locked, and a mouse move, a Shift tap and a click didn't clear it, so no key or click can reach an app")
+        }
+        say("the screen woke")
+        pause(1.5)
+    }
+    // A named screen that isn't there stops the run: it must never fall back onto the screen someone is watching.
+    if let screenName {
+        guard let screen = testScreen() else {
+            throw Abort(message: "no screen named \(screenName) is attached (have: \(NSScreen.screens.map(\.localizedName).joined(separator: ", "))), so the run didn't start on another one")
+        }
+        say("running on \(screenName) (\(Int(screen.frame.width))x\(Int(screen.frame.height)) at x=\(Int(screen.frame.minX)))")
     }
     for path in [boardApp.path, standInApp.path, demoDir + "/records"] where !FileManager.default.fileExists(atPath: path) {
         throw Abort(message: "missing \(path)")
@@ -882,28 +1154,373 @@ func preflight() throws {
     }
 }
 
+// MARK: Tour: screenshots and recordings of the board at work (E2E_TOUR=1)
+//
+// The same apps and made-up chats as the tests, on the same screen, with a slower hand: stills of each view and of
+// the board docked beside the stand-in, and recordings of the selector and of the board being resized. Files land in
+// <E2E_DIR>/tour. Every picture holds the two test apps' windows and nothing else from the screen (ScreenCaptureKit
+// leaves the rest out), since the machine is shared and another job's browser can open on this screen at any time.
+// Needs Screen Recording allowed for "Chat Board E2E".
+
+let tourDir = dir + "/tour"
+
+// A still of the test screen with only the two test apps' windows in it, like the recordings.
+func shot(_ name: String) throws {
+    let path = "\(tourDir)/\(name).png"
+    try? FileManager.default.removeItem(atPath: path)
+    let (filter, settings) = try twoAppsOnly()
+    var image: CGImage?
+    var failure: Error?
+    var done = false
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings) { made, error in
+        image = made
+        failure = error
+        done = true
+    }
+    _ = waitFor(10) { done }
+    guard let image, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        throw Failure(message: "no picture for \(name).png (\(failure?.localizedDescription ?? "no answer"))")
+    }
+    try png.write(to: URL(fileURLWithPath: path))
+    say("shot  \(name).png (\(png.count / 1024) KB)")
+}
+
+// Writes what ScreenCaptureKit sends into an .mp4. Only frames with new content arrive, so the file keeps each
+// frame's own time and the last one is held until the recording is stopped.
+final class Recorder: NSObject, SCStreamOutput {
+    let writer: AVAssetWriter
+    let input: AVAssetWriterInput
+    let queue = DispatchQueue(label: "chat-board.tour.recorder")
+    var stream: SCStream?
+    var frames = 0
+
+    init(path: String, width: Int, height: Int) throws {
+        writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: path), fileType: .mp4)
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000],
+        ])
+        input.expectsMediaDataInRealTime = true
+        writer.add(input)
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, buffer.isValid,
+              let info = (CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+              let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue else { return }
+        if frames == 0 {
+            guard writer.startWriting() else { return }
+            writer.startSession(atSourceTime: CMSampleBufferGetPresentationTimeStamp(buffer))
+        }
+        if input.isReadyForMoreMediaData, input.append(buffer) { frames += 1 }
+    }
+
+    // Stops and closes the file; false if nothing usable was written.
+    func finish() -> Bool {
+        var stopped = false
+        stream?.stopCapture { _ in stopped = true }
+        _ = waitFor(8) { stopped }
+        var written = false
+        queue.sync {
+            guard frames > 0 else { return }
+            input.markAsFinished()
+            writer.endSession(atSourceTime: CMClockGetTime(CMClockGetHostTimeClock()))
+            written = true
+        }
+        guard written else { return false }
+        var closed = false
+        writer.finishWriting { closed = true }
+        _ = waitFor(15) { closed }
+        return closed && writer.status == .completed
+    }
+}
+
+// What shows where neither window is. Kept for the whole run: the recording settings don't hold on to their color.
+let recordingBackdrop = CGColor(red: 0.13, green: 0.15, blue: 0.19, alpha: 1)
+
+// The test screen with only the two test apps' windows in it. Whatever else is on that screen, the menu bar, the
+// Dock and any other app's window included, is left out by macOS itself, so it cannot end up in a picture.
+func twoAppsOnly() throws -> (SCContentFilter, SCStreamConfiguration) {
+    guard let screen = testScreen(),
+          let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+        throw Abort(message: "the test screen has no display number to record")
+    }
+    var content: SCShareableContent?
+    var failure: Error?
+    var asked = false
+    SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { found, error in
+        content = found
+        failure = error
+        asked = true
+    }
+    _ = waitFor(10) { asked }
+    guard let content else {
+        throw Abort(message: "macOS wouldn't list the screen for recording (\(failure?.localizedDescription ?? "no answer")); Screen Recording has to be allowed for Chat Board E2E")
+    }
+    guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else {
+        throw Abort(message: "the test screen isn't among the displays macOS offers for recording")
+    }
+    let apps = content.applications.filter { [standInId, boardId].contains($0.bundleIdentifier) }
+    guard apps.count == 2 else { throw Failure(message: "macOS offered \(apps.count) of the two test apps for recording") }
+    let settings = SCStreamConfiguration()
+    settings.width = Int(screen.frame.width)
+    settings.height = Int(screen.frame.height)
+    settings.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+    settings.showsCursor = true
+    settings.pixelFormat = kCVPixelFormatType_32BGRA
+    settings.backgroundColor = recordingBackdrop
+    return (SCContentFilter(display: display, including: apps, exceptingWindows: []), settings)
+}
+
+func startRecording(_ path: String) throws -> Recorder {
+    let (filter, settings) = try twoAppsOnly()
+    let recorder = try Recorder(path: path, width: settings.width, height: settings.height)
+    let stream = SCStream(filter: filter, configuration: settings, delegate: nil)
+    try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: recorder.queue)
+    recorder.stream = stream
+    var started = false
+    var refused: Error?
+    stream.startCapture { error in
+        refused = error
+        started = true
+    }
+    _ = waitFor(10) { started }
+    if let refused { throw Abort(message: "the recording wouldn't start: \(refused.localizedDescription)") }
+    return recorder
+}
+
+// Records the two test apps on the test screen while `body` runs. If the moves were cut short, the file is deleted.
+func record(_ name: String, _ body: () throws -> Void) throws {
+    let path = "\(tourDir)/\(name).mp4"
+    try? FileManager.default.removeItem(atPath: path)
+    let recorder = try startRecording(path)
+    pause(1)
+    let started = Date()
+    do { try body() } catch {
+        _ = recorder.finish()
+        try? FileManager.default.removeItem(atPath: path)
+        say("      dropped \(name).mp4")
+        throw error
+    }
+    guard recorder.finish() else {
+        try? FileManager.default.removeItem(atPath: path)
+        throw Failure(message: "\(name).mp4 wasn't written (\(recorder.frames) frames, \(recorder.writer.error?.localizedDescription ?? "no error given"))")
+    }
+    let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? 0
+    say("video \(name).mp4 (\(size / 1024) KB, \(recorder.frames) frames, \(Int(Date().timeIntervalSince(started))) s)")
+}
+
+// A drag slow enough to follow on a recording, easing in and out.
+func slowDrag(from start: CGPoint, to end: CGPoint, seconds: Double) throws {
+    try guardPointer(start)
+    mouse(.mouseMoved, start)
+    pause(0.3)
+    mouse(.leftMouseDown, start)
+    pause(0.2)
+    let steps = max(12, Int(seconds * 30))
+    for step in 1...steps {
+        let linear = Double(step) / Double(steps)
+        let t = linear * linear * (3 - 2 * linear)
+        mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+        pause(seconds / Double(steps))
+    }
+    pause(0.2)
+    mouse(.leftMouseUp, end)
+    pause(0.8)
+}
+
+// The pointer rests on the stand-in, off the board, so no row is drawn hovered.
+func restPointer() { mouse(.mouseMoved, CGPoint(x: standInWindow().midX, y: standInWindow().midY)); pause(0.6) }
+
+// Drags the board's right edge by `change` points, slowly.
+func resizeBoard(by change: CGFloat, seconds: Double) throws {
+    let panel = board().panel
+    try slowDrag(from: CGPoint(x: panel.maxX - 1, y: panel.midY), to: CGPoint(x: panel.maxX - 1 + change, y: panel.midY), seconds: seconds)
+    restPointer()
+}
+
+// The board keeps its width from one run to the next, and its list stays where the last part scrolled it. Every
+// part starts at the same width, at the top of the list.
+let tourWidth: CGFloat = 380
+func settleBoard() throws {
+    for _ in 0..<3 where abs(board().panel.width - tourWidth) > 2 {
+        // Out, then back: a drag of a few points would be taken for a click on the row under the pointer.
+        try resizeBoard(by: tourWidth + 60 - board().panel.width, seconds: 0.4)
+        try resizeBoard(by: -60, seconds: 0.4)
+    }
+    try check(abs(board().panel.width - tourWidth) <= 2, "the board is \(Int(board().panel.width)) wide, not \(Int(tourWidth))")
+    try scrollBoardToTop()
+}
+
+// Every part starts from the same clean state and stands alone, so one spoiled by another app is made again by
+// itself. The short parts come first: the less time a part takes, the less often another app lands in it.
+let tourParts: [(name: String, body: () throws -> Void)] = [
+    ("stills of the three views", {
+        try shot("01-code-view-docked")
+        try show("chat")
+        restPointer()
+        try shot("02-chat-view-docked")
+        try show("both")
+        restPointer()
+        try shot("03-both-view-docked")
+        _ = try scrollIntoView("the quiet chats line") { board().hits["quiet:show"] }
+        restPointer()
+        try shot("04-both-view-quiet-line")
+    }),
+    ("stills of three widths", {
+        try show("both")
+        try resizeBoard(by: 280, seconds: 0.8)
+        try shot("05-both-view-wide")
+        try resizeBoard(by: -440, seconds: 1)
+        try shot("06-both-view-narrow")
+        try resizeBoard(by: tourWidth - board().panel.width, seconds: 0.8)
+    }),
+    ("recording of the selector", {
+        try record("selector") {
+            pause(1.2)
+            try show("chat")
+            restPointer()
+            pause(2)
+            try show("both")
+            restPointer()
+            pause(2.2)
+            let line = try scrollIntoView("the quiet chats line") { board().hits["quiet:show"] }
+            pause(1.2)
+            try click(center(line))
+            _ = waitFor(3) { board().showing == "chat" }
+            restPointer()
+            pause(1.8)
+            try show("code")
+            restPointer()
+            pause(1.2)
+        }
+    }),
+    ("recording of the board being resized", {
+        try show("both")
+        try record("resize") {
+            pause(1)
+            try resizeBoard(by: 280, seconds: 2.5)
+            pause(1)
+            try resizeBoard(by: -440, seconds: 3)
+            pause(1)
+            try resizeBoard(by: tourWidth - board().panel.width, seconds: 2)
+            pause(1)
+        }
+    }),
+]
+
+func tour() throws {
+    try? FileManager.default.createDirectory(atPath: tourDir, withIntermediateDirectories: true)
+    pointerOnly = true
+    var missed: [String] = []
+    for part in tourParts {
+        var tries = 0
+        while true {
+            do {
+                try reset()
+                // The preflight's two test letters come out of the stand-in (51 is the delete key), so its window is clean.
+                for _ in 1...2 { try post(51) }
+                try settleBoard()
+                restPointer()
+                disturbedBy = nil
+                try part.body()
+                say("done  \(part.name)")
+                break
+            } catch let interrupted as Interrupted {
+                tries += 1
+                guard tries <= 8 else { missed.append(part.name); say("GAVE UP  \(part.name): \(interrupted.app) kept showing up"); break }
+                say("      \(interrupted.app) showed up during \(part.name); making it again (\(tries) of 8)")
+                pause(5)
+            } catch let failure as Failure {
+                tries += 1
+                guard tries <= 8 else { missed.append(part.name); say("GAVE UP  \(part.name): \(failure.message)"); break }
+                say("      \(part.name) went wrong (\(failure.message)); making it again (\(tries) of 8)")
+                pause(5)
+            } catch let abort as Abort {
+                // Another app holding the front keeps the stand-in from coming forward; that passes.
+                tries += 1
+                guard tries <= 8, abort.message.contains("brought to the front") else { throw abort }
+                say("      \(abort.message); making \(part.name) again (\(tries) of 8)")
+                pause(5)
+            }
+        }
+    }
+    say("board width at the end: \(Int(board().panel.width)); stand-in \(Int(standInWindow().width)); screen \(Int(usableArea().width))")
+    try? reset()
+    if !missed.isEmpty { throw Abort(message: "not made: " + missed.joined(separator: "; ")) }
+}
+
 func main() -> Int32 {
     try? FileManager.default.removeItem(atPath: dir + "/DONE")
     for path in [standInLog, openLog, statePath, dir + "/results.txt"] { try? FileManager.default.removeItem(atPath: path) }
     say("Chat Board end-to-end run, \(Date())")
+    // Where the pointer and the keyboard were, to hand both back when the run ends.
+    let pointerBefore = CGEvent(source: nil)?.location
+    let frontBefore = NSWorkspace.shared.frontmostApplication
     var passed = 0, failed = 0, skipped = 0
     do {
-        try preflight()
+        // On a shared machine another app can take the front while the two apps start; that is tried again.
+        var starts = 0
+        while true {
+            do { try preflight(); break } catch let abort as Abort {
+                starts += 1
+                let front = frontId() ?? "none"
+                guard starts <= 3, !allowedFront.contains(front) || abort.message.contains("never showed") else { throw abort }
+                say("      preflight stopped (\(abort.message)) with \(front) in front; starting again (\(starts) of 3)")
+                pause(6)
+            } catch let interrupted as Interrupted {
+                starts += 1
+                guard starts <= 3 else { throw interrupted }
+                say("      \(interrupted.app) took the front during preflight; starting again (\(starts) of 3)")
+                pause(6)
+            }
+        }
         say("preflight: ok")
-        for test in tests {
+        if env["E2E_TOUR"] == "1" {
+            try tour()
+            passed = 1
+        }
+        for test in env["E2E_TOUR"] == "1" ? [] : tests {
             if let only, !only.contains(test.group) { skipped += 1; continue }
-            do {
-                try reset()
-                try test.body()
-                passed += 1
-                say("PASS  [\(test.group)] \(test.name)")
-            } catch let failure as Failure {
-                failed += 1
-                say("FAIL  [\(test.group)] \(test.name): \(failure.message)")
+            // On a shared machine another app can take the front mid-test (a browser some other job drives). Every key
+            // and click checks the front app first, so nothing is ever sent to it; the test is simply run again from a
+            // clean start, up to three more times. A test that failed while another app was in front is run again too,
+            // since its clicks went nowhere.
+            var interruptions = 0
+            while true {
+                do {
+                    try reset()
+                    disturbedBy = nil
+                    try test.body()
+                    passed += 1
+                    say("PASS  [\(test.group)] \(test.name)")
+                    break
+                } catch let failure as Failure {
+                    let front = frontId() ?? "none"
+                    if let other = allowedFront.contains(front) ? disturbedBy : front, interruptions < 3 {
+                        interruptions += 1
+                        say("      \(other) took the front during this test (it said: \(failure.message)); running it again (\(interruptions) of 3)")
+                        pause(4)
+                        continue
+                    }
+                    failed += 1
+                    say("FAIL  [\(test.group)] \(test.name): \(failure.message)")
+                    break
+                } catch let interrupted as Interrupted {
+                    interruptions += 1
+                    guard interruptions <= 3 else {
+                        throw Abort(message: "\(interrupted.app) took the front four times during \"\(test.name)\", so the run stopped")
+                    }
+                    say("      \(interrupted.app) took the front, nothing was sent to it; running this test again (\(interruptions) of 3)")
+                    pause(4)
+                }
             }
         }
     } catch let abort as Abort {
         say("STOPPED: \(abort.message)")
+        failed += 1
+    } catch let interrupted as Interrupted {
+        say("STOPPED: \(interrupted.app) came to the front before the tests began, so the run stopped before typing into it")
         failed += 1
     } catch {
         say("STOPPED: \(error)")
@@ -911,6 +1528,8 @@ func main() -> Int32 {
     }
     quit(boardId)
     quit(standInId)
+    if let pointerBefore { mouse(.mouseMoved, pointerBefore) }
+    if let frontBefore, frontBefore.bundleIdentifier != standInId, frontBefore.bundleIdentifier != boardId { frontBefore.activate() }
     say("\(passed) passed, \(failed) failed, \(skipped) skipped")
     FileManager.default.createFile(atPath: dir + "/DONE", contents: Data((failed == 0 && passed > 0 ? "pass" : "fail").utf8))
     return failed == 0 && passed > 0 ? 0 : 1

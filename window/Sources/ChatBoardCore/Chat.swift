@@ -1,5 +1,10 @@
 import Foundation
 
+// Where a chat lives in Claude: its Code tab, or its Chat tab (a regular chat, see ClaudeChats.swift).
+public enum ChatSource: String, Sendable {
+    case code, chat
+}
+
 public struct Chat: Identifiable, Equatable, Sendable {
     public let id: String          // the CLI session id, which the mod and the shared order use
     public let localId: String     // the id the app's links use
@@ -19,6 +24,11 @@ public struct Chat: Identifiable, Equatable, Sendable {
     public var isPhone = false               // started from the phone (see PhoneChats.swift); the row shows a phone icon under its age, like Claude's sidebar
     public var waitingSince: Double = 0      // when a purple or orange chat started waiting on the person (see NeedsYou.swift)
     public var pullRequest: PullRequest? = nil  // the pull request the chat opened or works on, from Claude's record
+    public var source: ChatSource = .code    // a regular Claude chat is `.chat`; its id is "chat:<uuid>", its localId the uuid
+    public var isVoice = false               // a regular chat held by voice
+    public var isStarred = false             // starred in Claude
+    public var claudeProject: String? = nil  // the Claude project a regular chat is filed in, which the board groups it by
+    public var summary = ""                  // Claude's own summary of a regular chat, for the hover and search
 
     public init(id: String, localId: String, title: String, kind: Kind, line: String, activeAt: Double,
                 focusedAt: Double, parentLocalId: String? = nil, finishedAt: Double = 0, viewedAt: Double = 0,

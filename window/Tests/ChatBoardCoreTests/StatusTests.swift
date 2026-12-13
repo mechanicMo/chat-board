@@ -30,7 +30,9 @@ private func sharedCases() throws -> (now: Double, cases: [[String: Any]]) {
     }
 
     @Test func kindNamesMatchTheMod() {
-        #expect(Kind.allCases.map(\.rawValue) == ["question", "your_move", "ready", "working"])
+        // The four the mod reports. `quiet` is the board's own, for regular Claude chats, which have no mod.
+        #expect(Kind.reported.map(\.rawValue) == ["question", "your_move", "ready", "working"])
+        #expect(Kind.allCases.map(\.rawValue) == ["question", "your_move", "ready", "working", "quiet"])
     }
 
     @Test func noRowIsYourMoveWithNothingToSay() {

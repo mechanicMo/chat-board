@@ -8,11 +8,15 @@
 #   E2E_SSH_KEY=~/.ssh/key    optional key for that host
 #   E2E_REMOTE_DIR=chat-board-e2e   folder on that host (relative to its home)
 #   E2E_REMOTE_SIGN="<name>"  sign on that host with this certificate instead of signing here
+#   E2E_SCREEN="<name>"       run on the screen of this name (System Settings > Displays), e.g. a virtual screen,
+#                             so the run stays off a screen someone is watching; stops if no such screen is attached
 # That machine has to be logged in with its screen unlocked, and the first run there needs Accessibility granted
 # to "Chat Board E2E" and "Chat Board Test" (System Settings > Privacy & Security > Accessibility).
 #
 #   scripts/e2e.sh                   run everything
-#   E2E_ONLY=search,focus scripts/e2e.sh   run some groups (docking focus search dictation order groups archive config)
+#   E2E_TOUR=1 scripts/e2e.sh        no tests: take screenshots and recordings of the board at work (made-up chats)
+#                                    into <host folder>/tour; needs Screen Recording allowed for "Chat Board E2E"
+#   E2E_ONLY=search,focus scripts/e2e.sh   run some groups (docking focus search dictation order groups archive config views)
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 settings="$HOME/.claude/chat-hud/e2e.env"
@@ -52,7 +56,7 @@ if [[ -z "${E2E_HOST:-}" ]]; then
   echo "No E2E_HOST set: running on this Mac. Hands off the keyboard and mouse until it finishes."
   for n in 5 4 3 2 1; do printf "%s " "$n"; sleep 1; done; echo
   "$here/scripts/e2e-bundle.sh" "$local_dir"
-  E2E_ONLY="${E2E_ONLY:-}" open -W --env "E2E_DIR=$local_dir" --env "E2E_ONLY=${E2E_ONLY:-}" "$local_dir/Chat Board E2E.app"
+  E2E_ONLY="${E2E_ONLY:-}" open -W --env "E2E_DIR=$local_dir" --env "E2E_ONLY=${E2E_ONLY:-}" --env "E2E_SCREEN=${E2E_SCREEN:-}" --env "E2E_TOUR=${E2E_TOUR:-}" "$local_dir/Chat Board E2E.app"
   cat "$local_dir/results.txt"
   [[ "$(cat "$local_dir/DONE" 2>/dev/null)" == pass ]]
   exit $?
@@ -76,8 +80,10 @@ cat > "$local_dir/sign.sh" <<SIGN
 for app in "$dir"/*.app; do codesign --force --sign "${E2E_REMOTE_SIGN:-}" "\$app" >> "$dir/sign.log" 2>&1 || { echo 1 > "$dir/signed"; exit; }; done
 echo 0 > "$dir/signed"
 SIGN
+# The app is started with "open", not run from the script, so macOS counts the app itself as the one asking for
+# the screen and the keyboard. Run from the script, a screen recording is asked for in the name of "bash".
 cat > "$local_dir/run.sh" <<RUN
-E2E_DIR="$dir" E2E_ONLY="${E2E_ONLY:-}" "$dir/Chat Board E2E.app/Contents/MacOS/E2E" > "$dir/runner.log" 2>&1
+open -W -n --env "E2E_DIR=$dir" --env "E2E_ONLY=${E2E_ONLY:-}" --env "E2E_SCREEN=${E2E_SCREEN:-}" --env "E2E_TOUR=${E2E_TOUR:-}" --stdout "$dir/runner.log" --stderr "$dir/runner.log" "$dir/Chat Board E2E.app"
 [ -e "$dir/DONE" ] || echo fail > "$dir/DONE"
 RUN
 rsync -a --delete -e "ssh ${ssh_opts[*]}" "$local_dir/" "$E2E_HOST:$remote/"

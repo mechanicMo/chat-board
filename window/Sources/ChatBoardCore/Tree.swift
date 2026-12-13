@@ -39,7 +39,7 @@ public enum Tree {
     }
 
     // Most urgent first: a question, then the person's move, then ready to close, then working.
-    static let urgency: [Kind] = [.question, .yourMove, .ready, .working]
+    static let urgency: [Kind] = [.question, .yourMove, .ready, .working, .quiet]
 
     public static func counts(_ chats: [Chat]) -> [Kind: Int] {
         chats.reduce(into: [:]) { $0[$1.kind, default: 0] += 1 }
@@ -83,7 +83,7 @@ public enum Tree {
             list += children[chat.localId] ?? []
         }
         guard !list.isEmpty else { return nil }
-        let lead = urgency.dropLast().lazy.compactMap { kind in list.first { $0.kind == kind } }.first
+        let lead = [Kind.question, .yourMove, .ready].lazy.compactMap { kind in list.first { $0.kind == kind } }.first
         return Card(id: group.id, name: group.name, chats: list, counts: counts(list), lead: lead)
     }
 
