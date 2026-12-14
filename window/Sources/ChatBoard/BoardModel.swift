@@ -49,6 +49,18 @@ private func mtime(_ path: String) -> Double {
     return (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
 }
 
+// The pinned band's blue. No status uses blue, and a cool frame lets the orange, purple and green bars inside stand
+// out (Mo, 2026-12-13: a gold frame made the whole band read as "your move"). The label is a darker blue on a light
+// board and a lighter one on a dark board, so it stays readable.
+extension Color {
+    static let pinnedBlue = Color(red: 0.25, green: 0.55, blue: 0.95)
+    static let pinnedBlueText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.40, green: 0.65, blue: 1.00, alpha: 1)
+            : NSColor(red: 0.10, green: 0.40, blue: 0.82, alpha: 1)
+    })
+}
+
 extension Kind {
     var color: Color {
         switch self {

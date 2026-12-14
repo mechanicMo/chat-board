@@ -716,17 +716,25 @@ struct BoardView: View {
             case .entry(let entry):
                 entryView(entry, in: .top)
             case .pinned(let entries):
-                // The pinned chats and cards share one faint panel with a line under it, so where they end is plain at a glance.
-                VStack(spacing: 2) {
+                // The pinned chats and cards share one blue-edged panel under a "Pinned" label, so the band stands out
+                // from the rest of the board (Mo, 2026-12-13, picked the border plus label, then blue over gold).
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pin.fill").font(.system(size: 10))
+                        Text("Pinned · \(entries.count)").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.pinnedBlueText)
+                    .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Color.pinnedBlue.opacity(0.45)).frame(height: 0.5).padding(.horizontal, 4) }
                     ForEach(entries, id: \.key) { entry in
                         entryView(entry, in: .pinned)
                     }
                 }
                 .padding(3)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
-                .padding(.bottom, 4)
-                .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.horizontal, 6) }
-                .padding(.bottom, 4)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.pinnedBlue, lineWidth: 1.5))
+                .padding(.bottom, 8)
             }
         }
         if board.showing == .chat, board.chats.isEmpty {
@@ -1807,6 +1815,12 @@ private func snapshot(to path: String, width: Double, height: Double, search: St
     view.frame = NSRect(x: 0, y: 0, width: width, height: height)
     let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = view
+    // CHAT_BOARD_APPEARANCE=light or dark draws the snapshot in that mode whatever the Mac is set to.
+    switch ProcessInfo.processInfo.environment["CHAT_BOARD_APPEARANCE"] {
+    case "light": window.appearance = NSAppearance(named: .aqua)
+    case "dark": window.appearance = NSAppearance(named: .darkAqua)
+    default: break
+    }
     view.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     // `--click <key>` clicks the middle of one of the board's own click targets (a selector segment "view:chat",
