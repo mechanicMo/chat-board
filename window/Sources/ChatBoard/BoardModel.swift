@@ -759,12 +759,19 @@ final class BoardModel: ObservableObject {
     func archive(_ chat: Chat) {
         guard archiving == nil else { notice.text = "Still archiving the last one..."; return }
         notice.text = "Archiving \(chat.title)..."
-        let job = ClaudeArchive(title: chat.title, openChat: { [weak self] in self?.open(chat) }) { [weak self] message in
+        // A chat missing from Claude's sidebar (every regular chat, since Claude shows the Code list) is opened so
+        // its header's menu can be used. Remember where Mo was so a good archive puts him back there, as answering does.
+        let before = chats.first { $0.id == currentId && $0.id != chat.id }
+        let front = NSWorkspace.shared.frontmostApplication
+        var openedIt = false
+        let job = ClaudeArchive(title: chat.title, openChat: { [weak self] in openedIt = true; self?.open(chat) }) { [weak self] message in
             self?.notice.text = message
             self?.archiving = nil
+            // A failed archive stays on that chat so the reason is in view.
+            guard message.hasPrefix("Archived") else { return }
+            if openedIt { self?.goBack(to: before, front: front) }
             // The click is only a claim until the chat leaves the list. The list refreshes every few seconds and
             // Claude can take a moment to save, so this keeps looking for 15 seconds and only speaks up if it never goes.
-            guard message.hasPrefix("Archived") else { return }
             self?.confirmGone(chat, checks: 15)
         }
         archiving = job

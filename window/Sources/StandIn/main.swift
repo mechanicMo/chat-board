@@ -6,6 +6,9 @@
 //   STANDIN_NO_MIC=1     leave the microphone button out, to test that Cmd+D then passes through
 //   STANDIN_CHATS=<json> chat titles (a JSON array) that get a "More options for <title>" button with an Archive
 //                        item, the way Claude's sidebar rows do; pressing Archive logs "archive" with the title
+//   STANDIN_CHATS_ON_OPEN=<json> chat titles whose button only appears once the board opens a chat (a new line in
+//                        STANDIN_OPEN_LOG, the board's CHAT_BOARD_OPEN_LOG), the way a regular chat missing from
+//                        Claude's Code sidebar only gets a button in its header once it is open
 
 import AppKit
 
@@ -71,6 +74,7 @@ final class StandIn: NSObject, NSApplicationDelegate {
             button.frame = NSRect(x: 130 + index * 40, y: 15, width: 32, height: 32)
             content.addSubview(button)
         }
+        showOnOpen(in: content, from: chats.count)
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(box)
@@ -87,6 +91,26 @@ final class StandIn: NSObject, NSApplicationDelegate {
             return event
         }
         log("ready", ProcessInfo.processInfo.environment["STANDIN_NO_MIC"] == nil ? "mic" : "no-mic")
+    }
+
+    // Adds the STANDIN_CHATS_ON_OPEN buttons the first time the board opens a chat after this launched.
+    func showOnOpen(in content: NSView, from index: Int) {
+        let environment = ProcessInfo.processInfo.environment
+        let late = environment["STANDIN_CHATS_ON_OPEN"]
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String] } ?? []
+        guard !late.isEmpty, let openLog = environment["STANDIN_OPEN_LOG"] else { return }
+        let lines = { ((try? String(contentsOfFile: openLog, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        let start = lines()
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
+            guard lines() > start else { return }
+            timer.invalidate()
+            for (offset, title) in late.enumerated() {
+                let button = OptionsButton(chat: title, menuHost: content)
+                button.frame = NSRect(x: 130 + (index + offset) * 40, y: 15, width: 32, height: 32)
+                content.addSubview(button)
+                log("shown", title)
+            }
+        }
     }
 
     @objc func find() { log("find") }

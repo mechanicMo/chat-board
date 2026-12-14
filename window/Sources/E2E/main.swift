@@ -194,13 +194,16 @@ func quit(_ id: String) {
     }
 }
 
-func startStandIn(mic: Bool = true, chats: [String] = []) throws {
+func startStandIn(mic: Bool = true, chats: [String] = [], chatsOnOpen: [String] = []) throws {
     quit(standInId)
-    var environment = ["STANDIN_LOG": standInLog]
+    var environment = ["STANDIN_LOG": standInLog, "STANDIN_OPEN_LOG": openLog]
     if let screenName { environment["STANDIN_SCREEN"] = screenName }
     if !mic { environment["STANDIN_NO_MIC"] = "1" }
     if !chats.isEmpty, let data = try? JSONSerialization.data(withJSONObject: chats) {
         environment["STANDIN_CHATS"] = String(decoding: data, as: UTF8.self)
+    }
+    if !chatsOnOpen.isEmpty, let data = try? JSONSerialization.data(withJSONObject: chatsOnOpen) {
+        environment["STANDIN_CHATS_ON_OPEN"] = String(decoding: data, as: UTF8.self)
     }
     let mark = standInMark()
     try launch(standInApp, environment: environment)
@@ -798,6 +801,30 @@ test("archive", "Archive from the right-click menu presses Archive in Claude's m
     try check(waitFor(8) { standInEvents().dropFirst(logged).contains { $0.event == "archive" && $0.value == row.title } },
               "the stand-in's Archive item was never pressed for \(row.title)")
     try check(waitFor(3) { board().notice == "Archived \(row.title)." }, "the notice says \"\(board().notice)\"")
+}
+
+// Mo, 2026-12-14: archiving a regular chat left Claude on it. A chat missing from Claude's sidebar is opened to
+// reach its header's menu, and after a good archive the board goes back to the chat that was open before.
+test("archive", "a chat that has to be opened to archive it goes back to the chat that was open before") {
+    let rows = board().rows.filter { $0.depth == 0 }
+    let (was, row) = (rows[0], rows[1])
+    let before = openedLinks().count
+    try click(center(was.frame))
+    try check(waitFor(2) { openedLinks().count > before }, "clicking \(was.title) opened nothing")
+    let wasLink = openedLinks().last!
+    try startStandIn(chatsOnOpen: [row.title])
+    defer { try? startStandIn() }
+    let logged = standInEvents().count
+    let opened = openedLinks().count
+    try rightClick(center(board().rows.first { $0.id == row.id }!.frame))
+    try pressMenuItem("Archive")
+    try check(waitFor(12) { standInEvents().dropFirst(logged).contains { $0.event == "archive" && $0.value == row.title } },
+              "the Archive item was never pressed for \(row.title)")
+    try check(waitFor(3) { board().notice == "Archived \(row.title)." }, "the notice says \"\(board().notice)\"")
+    try check(waitFor(3) { openedLinks().count >= opened + 2 }, "links opened: \(openedLinks().dropFirst(opened))")
+    let links = Array(openedLinks().dropFirst(opened))
+    try check(links.first != wasLink, "it never opened \(row.title) to archive it: \(links)")
+    try check(links.last == wasLink, "it didn't go back to \(was.title) (\(wasLink)): \(links)")
 }
 
 test("archive", "a chat Claude doesn't show is not archived, and the board says so") {
