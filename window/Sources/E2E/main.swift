@@ -1223,6 +1223,52 @@ test("groups", "holding a dragged chat on the banner goes back to all chats, and
     try check(waitFor(3) { savedLayout().containers[row.id] == "top" }, "\(row.title) is in \(savedLayout().containers[row.id] ?? "nothing"), not the top level")
 }
 
+// The layout file as saved, for comparing the whole arrangement before and after.
+func arrangement() -> String {
+    let saved = savedLayout()
+    return "\(saved.order) \(saved.containers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
+}
+
+func pressHit(_ name: String) throws {
+    guard let button = board().hits[name], !button.isNull else { throw Failure(message: "the board didn't report its \(name) button") }
+    try click(center(button))
+}
+
+test("undo", "undo puts a dragged chat back, redo moves it again, and neither opens a chat or takes the keyboard") {
+    guard let card = board().hit("group:"), let row = looseOnBoard().first else { throw Failure(message: "need a card and a loose chat") }
+    let before = arrangement()
+    let links = openedLinks().count
+    try drag(from: center(row.frame), to: center(card.frame))
+    let group = "group:" + card.key.dropFirst(6)
+    try check(waitFor(3) { savedLayout().containers[row.id] == group }, "the drag itself didn't land")
+    let after = arrangement()
+    try pressHit("undo")
+    try check(waitFor(3) { arrangement() == before }, "undo left \(arrangement()), not \(before)")
+    try pressHit("redo")
+    try check(waitFor(3) { arrangement() == after }, "redo left \(arrangement()), not \(after)")
+    try pressHit("undo")
+    try check(waitFor(3) { arrangement() == before }, "the second undo left \(arrangement())")
+    try check(openedLinks().count == links, "pressing undo or redo opened a chat")
+    try assertTypingGoesToStandIn("after undo")
+}
+
+test("undo", "folding a card isn't a step: undo reverses the move before it and leaves the card folded") {
+    guard let card = board().hit("group:"), let row = looseOnBoard().first else { throw Failure(message: "need a card and a loose chat") }
+    let id = String(card.key.dropFirst(6))
+    let before = arrangement()
+    try drag(from: center(row.frame), to: center(card.frame))
+    try check(waitFor(3) { savedLayout().containers[row.id] == "group:" + id }, "the drag itself didn't land")
+    guard let now = board().hits["group:" + id] else { throw Failure(message: "the card is gone") }
+    let wasFolded = savedFolded().contains(id)
+    try click(onName(now))
+    try check(waitFor(3) { savedFolded().contains(id) != wasFolded }, "the card didn't fold")
+    try pressHit("undo")
+    try check(waitFor(3) { arrangement() == before }, "undo didn't reverse the move")
+    try check(savedFolded().contains(id) != wasFolded, "undo changed the fold")
+    guard let again = board().hits["group:" + id] else { throw Failure(message: "the card is gone") }
+    try click(onName(again))
+}
+
 test("config", "an unreadable config.json hides every chat and says so, and fixing it brings them back") {
     let path = shareDir + "/config.json"
     try "{ not json".write(toFile: path, atomically: true, encoding: .utf8)

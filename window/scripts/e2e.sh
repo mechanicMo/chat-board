@@ -16,7 +16,7 @@
 #   scripts/e2e.sh                   run everything
 #   E2E_TOUR=1 scripts/e2e.sh        no tests: take screenshots and recordings of the board at work (made-up chats)
 #                                    into <host folder>/tour; needs Screen Recording allowed for "Chat Board E2E"
-#   E2E_ONLY=search,focus scripts/e2e.sh   run some groups (docking focus search dictation order groups archive config views)
+#   E2E_ONLY=search,focus scripts/e2e.sh   run some groups (docking focus search dictation order groups undo archive config views)
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 settings="$HOME/.claude/chat-hud/e2e.env"

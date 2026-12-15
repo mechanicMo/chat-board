@@ -280,6 +280,7 @@ struct ProjectHeader: View {
     let total: Int
     let questionElsewhere: Bool
     let edit: GroupEdit
+    let history: LayoutHistory
     @State private var isHovered = false
 
     var body: some View {
@@ -322,6 +323,8 @@ struct ProjectHeader: View {
                     HStack(spacing: 6) {
                         Text(card.name).font(.system(size: 20, weight: .bold)).lineLimit(1)
                         RenamePencil(id: edit.id, size: 13).opacity(isHovered ? 1 : 0)
+                        Spacer(minLength: 0)
+                        UndoButtons(history: history)
                     }
                 }
                 StatusBar(counts: card.counts, height: 6)

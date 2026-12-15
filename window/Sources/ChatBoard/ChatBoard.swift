@@ -499,6 +499,31 @@ private func reportFrame(_ name: String) -> some View {
     }
 }
 
+// Undo and redo for moves, groups, pins, priorities and group names. Gray when there is nothing to step to.
+// Clicks arrive through the panel like every other click on the board (BoardModel.click).
+struct UndoButtons: View {
+    let history: LayoutHistory
+
+    var body: some View {
+        HStack(spacing: 2) {
+            button("undo", "Undo", "arrow.uturn.backward", history.undoName)
+            button("redo", "Redo", "arrow.uturn.forward", history.redoName)
+        }
+        .fixedSize()
+    }
+
+    private func button(_ hit: String, _ label: String, _ symbol: String, _ step: String?) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(step == nil ? Color.secondary.opacity(0.4) : Color.primary)
+            .frame(width: 26, height: 21)
+            .contentShape(Rectangle())
+            .background(reportHit(hit))
+            .help(step.map { "\(label): \($0)" } ?? "Nothing to \(hit)")
+            .accessibilityLabel(label)
+    }
+}
+
 struct WindowFrames: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
@@ -906,7 +931,11 @@ struct BoardView: View {
                 titleRow(spacing: 8, button: 30)
                 titleRow(spacing: 4, button: 24)
             }
-            counts
+            HStack(alignment: .top, spacing: 6) {
+                counts
+                Spacer(minLength: 0)
+                UndoButtons(history: board.history)
+            }
             Flow(spacing: 12) {
                 ForEach(legend, id: \.label) { item in
                     HStack(spacing: 3) {
@@ -962,7 +991,7 @@ struct BoardView: View {
             // Pinned: everything above the scrolling list stays put while it scrolls.
             if let card {
                 ProjectHeader(card: card, sectionName: board.openSectionName, total: board.chats.count,
-                              questionElsewhere: board.questionElsewhere, edit: groupEdit(card.id))
+                              questionElsewhere: board.questionElsewhere, edit: groupEdit(card.id), history: board.history)
                     .contextMenu { Button("Rename group") { board.renameGroup(card.id) } }
             } else {
                 boardHeader
@@ -1028,11 +1057,10 @@ struct BoardView: View {
     }
 
     private var counts: some View {
-        // Two lines on a narrow board: the merged view's line is longer and its last count was being cut off.
+        // Wraps as far as it needs on a narrow board, beside the undo buttons, so the last count is never cut off.
         Text(ClaudeChats.countsLine(board.chats, showing: board.showing))
             .font(.system(size: 14))
             .foregroundStyle(.secondary)
-            .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

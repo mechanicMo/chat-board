@@ -290,11 +290,33 @@ final class BoardModel: ObservableObject {
         }
     }
 
-    private func apply(_ next: BoardLayout) {
+    // Everything the person changes goes through here, and each change is a step for Undo unless `undo` is nil.
+    private func apply(_ next: BoardLayout, undo name: String? = "change") {
         guard next != layout else { return }
+        if let name { history.record(layout, name: name) }
         layout = next
         saveLayout()
         tree = Tree.build(layout, chats: chats)
+    }
+
+    // The Undo and Redo buttons in the header (see LayoutHistory).
+    @Published private(set) var history = LayoutHistory()
+
+    func undo() { step("Undid") { $0.undo($1, refile: $2) } }
+    func redo() { step("Redid") { $0.redo($1, refile: $2) } }
+
+    private func step(_ done: String,
+                      _ take: (inout LayoutHistory, BoardLayout, (BoardLayout) -> BoardLayout) -> (layout: BoardLayout, name: String)?) {
+        let order = readOrder()
+        let result = take(&history, layout) { [everyChat, claudeChatsKnown, optimistic] saved in
+            // With no chats listed (an unreadable config) filing would break up every card, as in fileNewChats.
+            everyChat.isEmpty ? saved : AutoFile.update(saved, chats: optimistic.filed(everyChat), priorOrder: order,
+                                                        regularKnown: claudeChatsKnown, leaving: optimistic.leaving)
+        }
+        guard let result else { return }
+        apply(result.layout, undo: nil)
+        if let open = openGroupId, layout.groups[open] == nil { openGroupId = nil }
+        notice.text = "\(done): \(result.name)"
     }
 
     // Every card on the board, wherever it sits.
@@ -331,38 +353,38 @@ final class BoardModel: ObservableObject {
     func goHome() { openGroupId = nil }
 
     func priority(of node: Node) -> Priority { layout.priority(of: node) }
-    func setPriority(_ node: Node, to level: Priority) { apply(Moves.setPriority(layout, node, to: level)) }
+    func setPriority(_ node: Node, to level: Priority) { apply(Moves.setPriority(layout, node, to: level), undo: "priority") }
 
-    func toggleSection(_ id: String) { apply(Moves.toggleCollapsed(layout, section: id)) }
+    func toggleSection(_ id: String) { apply(Moves.toggleCollapsed(layout, section: id), undo: nil) }
 
     // A project card opened in place on the board (down arrow), as opposed to its own page (right arrow).
     func isExpanded(_ id: String) -> Bool { !layout.folded.contains(id) }
-    func toggleExpanded(_ id: String) { apply(Moves.toggleExpanded(layout, group: id)) }
+    func toggleExpanded(_ id: String) { apply(Moves.toggleExpanded(layout, group: id), undo: nil) }
 
     // A parent chat and its side chats, folded or open under it (Family).
     func family(_ parent: Chat, children: [Chat]) -> Family.Block { Family.block(parent, children: children, layout: layout) }
     func families(_ list: [Chat]) -> [Family.Block] { Family.split(list, layout: layout) }
     func toggleFamily(_ parentId: String) {
         let count = Tree.children(of: chats)[chats.first { $0.id == parentId }?.localId ?? ""]?.count ?? 0
-        apply(Moves.toggleFamily(layout, parent: parentId, childCount: count))
+        apply(Moves.toggleFamily(layout, parent: parentId, childCount: count), undo: nil)
     }
 
     // Pinned chats sit in their own band at the top of the board (Mo, 2026-12-01).
     func isPinned(_ chat: Chat) -> Bool { layout.isPinned(chat.id) }
-    func pin(_ chat: Chat) { apply(Moves.pin(layout, chat.id)) }
+    func pin(_ chat: Chat) { apply(Moves.pin(layout, chat.id), undo: "pin") }
     // Unpinned, a chat is filed again at once like a new chat: its project's card, else just below the pinned chats.
     func unpin(_ chat: Chat) {
         apply(AutoFile.update(Moves.unpin(layout, chat.id), chats: optimistic.filed(everyChat), priorOrder: readOrder(),
-                              regularKnown: claudeChatsKnown, leaving: optimistic.leaving))
+                              regularKnown: claudeChatsKnown, leaving: optimistic.leaving), undo: "unpin")
     }
 
     // Project cards pin too, with their chats (Mo, 2026-12-10). Unpinned, a card goes just below the pinned items.
     func isPinned(group id: String) -> Bool { layout.isPinned(group: id) }
-    func pin(group id: String) { apply(Moves.pin(layout, group: id)) }
-    func unpin(group id: String) { apply(Moves.unpin(layout, group: id)) }
+    func pin(group id: String) { apply(Moves.pin(layout, group: id), undo: "pin") }
+    func unpin(group id: String) { apply(Moves.unpin(layout, group: id), undo: "unpin") }
 
     func move(_ node: Node, to container: Container, before: Node?) {
-        apply(Moves.move(layout, node, to: container, before: before))
+        apply(Moves.move(layout, node, to: container, before: before), undo: "move")
     }
 
     // MARK: Dragging
@@ -446,7 +468,7 @@ final class BoardModel: ObservableObject {
         if let target = Drop.target(for: drag.node, at: point, slots: Array(slots.values)) {
             apply(Drop.apply(layout, drag.node, target, name: { [chats] other in
                 chats.first { $0.id == other }.flatMap { TitleParse.parse($0.title).project } ?? "New group"
-            }))
+            }), undo: "move")
         }
         return true
     }
@@ -463,12 +485,12 @@ final class BoardModel: ObservableObject {
     func makeGroup(_ id: String, with other: String) {
         let title = chats.first { $0.id == other }?.title ?? ""
         let name = TitleParse.parse(title).project ?? "New group"
-        apply(Moves.makeGroup(layout, dropping: id, onto: other, name: name))
+        apply(Moves.makeGroup(layout, dropping: id, onto: other, name: name), undo: "group")
     }
 
     func ungroup(_ id: String) {
         if openGroupId == id { openGroupId = nil }
-        apply(Moves.ungroup(layout, id))
+        apply(Moves.ungroup(layout, id), undo: "ungroup")
     }
 
     // The card's name (or the project page's) turns into a text field, the way a chat's title does (Mo, 2026-12-14).
@@ -487,7 +509,7 @@ final class BoardModel: ObservableObject {
 
     private func submitEdit(_ id: String, typed: String) {
         if id.hasPrefix(Self.groupEdit) {
-            apply(Moves.rename(layout, group: String(id.dropFirst(Self.groupEdit.count)), to: typed))
+            apply(Moves.rename(layout, group: String(id.dropFirst(Self.groupEdit.count)), to: typed), undo: "rename group")
         } else if let chat = chats.first(where: { $0.id == id }) {
             submitRename(chat, typed: typed)
         }
@@ -609,6 +631,8 @@ final class BoardModel: ObservableObject {
         else if hit.hasPrefix("group:") { toggleExpanded(String(hit.dropFirst(6))) }
         else if hit.hasPrefix("family:") { toggleFamily(String(hit.dropFirst(7))) }
         else if hit.hasPrefix("section:") { toggleSection(String(hit.dropFirst(8))) }
+        else if hit == "undo" { undo() }
+        else if hit == "redo" { redo() }
         else if hit == "closed:toggle" { closedOpen.toggle() }
         else if hit == "quiet:show" { show(.chat) }
         else if hit.hasPrefix("view:"), let which = Showing(rawValue: String(hit.dropFirst(5))) { show(which) }
