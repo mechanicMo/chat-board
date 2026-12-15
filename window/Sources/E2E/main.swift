@@ -99,6 +99,9 @@ struct BoardState {
     // Which chats the board lists: "chat", "code" or "both"; and how many regular chats the merged view leaves out.
     var showing: String { raw["showing"] as? String ?? "" }
     var quiet: Int { raw["quiet"] as? Int ?? -1 }
+    // The chat whose last reply is open as a card over the list, and whether something is being dragged.
+    var hoverCard: String { raw["hoverCard"] as? String ?? "" }
+    var dragging: Bool { raw["dragging"] as? Bool ?? false }
 }
 
 func rect(_ value: Any?) -> CGRect {
@@ -788,6 +791,41 @@ test("order", "dragging a chat down moves it, and the order survives a restart")
     try startBoard()
     try focusStandIn()
     try check(waitFor(3) { board().rows.map(\.id) == shownBefore }, "the order changed after restarting the board")
+}
+
+// Rests the pointer down each row until one opens its last reply; only the line under a title does.
+func restUntilCardOpens() throws -> (row: Row, at: CGPoint) {
+    let list = board().panel
+    for row in board().rows where list.contains(row.frame) {
+        for part in [0.5, 0.65, 0.8] {
+            let spot = CGPoint(x: row.frame.minX + row.frame.width * 0.3, y: row.frame.minY + row.frame.height * part)
+            try guardPointer(spot)
+            mouse(.mouseMoved, CGPoint(x: spot.x - 2, y: spot.y))
+            pause(0.05)
+            mouse(.mouseMoved, spot)
+            if waitFor(0.9, { board().hoverCard == row.id }) { return (row, spot) }
+        }
+    }
+    throw Failure(message: "no row opened its last reply when the pointer rested on it")
+}
+
+test("order", "the last reply card goes away while a chat is dragged, and opens again after") {
+    let (row, spot) = try restUntilCardOpens()
+    var during: [String] = []
+    var wasDragging = false
+    // Down over the rows below, held there, then back to where it started so the order stays.
+    try dragHolding(from: spot, hold: CGPoint(x: spot.x, y: spot.y + 90), seconds: 1.0) {
+        for _ in 0..<4 {
+            let now = board()
+            wasDragging = wasDragging || now.dragging
+            if !now.hoverCard.isEmpty { during.append(now.hoverCard) }
+        }
+        return spot
+    }
+    try check(wasDragging, "dragging \(row.title) never started a drag")
+    try check(during.isEmpty, "the last reply stayed open while \(row.title) was dragged")
+    try check(!board().dragging, "the drag never ended")
+    _ = try restUntilCardOpens()
 }
 
 // Archive and notices

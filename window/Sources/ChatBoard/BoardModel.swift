@@ -371,6 +371,8 @@ final class BoardModel: ObservableObject {
     // Everything draggable on screen, in window space, reported by the views.
     var slots: [Node: DropSlot] = [:]
     @Published private(set) var drag: DragState?
+    // The chat whose last reply is open as a card, reported by the list for the state file.
+    var hoverCardId: String?
     private var press: (node: Node, at: CGPoint)?
     private var homeHover: Date?
 

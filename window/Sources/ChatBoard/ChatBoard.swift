@@ -85,6 +85,9 @@ struct ChatRow: View {
     // snapshot's --hover). Where the chat left off, without opening it (research 2026-12-10, complaint 6).
     var leftOff = ""
     var previewHover = false
+    // Something is being dragged on the board: the last reply and the tooltip stay away, since they would cover the
+    // spots to drop on (Mo, 2026-12-14). After the drop the pointer has to rest again before the card opens.
+    var isDragging = false
     // Set right after the chat moved (BoardModel.movedHere): a "Moved here" tag until it's opened, and a blue wash
     // that fades over about 5 s (Mo picked option B, 2026-12-11).
     var movedAt: Double? = nil
@@ -244,12 +247,12 @@ struct ChatRow: View {
         // The last reply floats over the rows below as a card (BoardView draws it), so nothing on the board moves
         // (Mo, 2026-12-11: the in-row version pushed everything down).
         .anchorPreference(key: HoverCards.self, value: .bounds) { bounds in
-            (showsLeftOff || previewHover) && hasLeftOff
+            (showsLeftOff || previewHover) && hasLeftOff && !isDragging
                 ? [HoverCard(id: chat.id, text: leftOff, color: chat.kind.color, scale: scale, bounds: bounds,
                              bar: isCurrent ? Color.white.opacity(0.9) : chat.kind.color.opacity(isUnread ? 1 : 0.4),
                              barWidth: 3 * max(scale, 0.67), tint: isCurrent ? chat.kind.color : nil)] : []
         }
-        .help(chat.line)
+        .help(isDragging ? "" : chat.line)
     }
 
     // The small marks under the time: starred, pinned, from the phone, by voice, and which kind of chat it is.
@@ -290,7 +293,7 @@ struct ChatRow: View {
 
     // Low priority chats never open it (Mo, 2026-12-11): only normal and high.
     private var hasLeftOff: Bool { !leftOff.isEmpty && editText == nil && scale >= 1 }
-    private var wantsLeftOff: Bool { hasLeftOff && overLine && !overButtons }
+    private var wantsLeftOff: Bool { hasLeftOff && overLine && !overButtons && !isDragging }
 }
 
 // The hovered row's last reply, passed up to BoardView, which draws it above every row. `bar` and `barWidth` are the
@@ -628,6 +631,7 @@ struct BoardView: View {
                 isPinned: chat.depth == 0 && board.isPinned(chat),
                 waitedTooLong: board.waitedTooLong(chat), leftOff: board.leftOff(chat),
                 previewHover: board.hoverPreview.map { chat.title.localizedCaseInsensitiveContains($0) } ?? false,
+                isDragging: board.drag != nil,
                 movedAt: board.movedHere[chat.id], mark: board.showing == .both ? chat.source : nil)
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
@@ -968,6 +972,7 @@ struct BoardView: View {
             .coordinateSpace(name: "list")
             // The hovered row's last reply floats over the list here, above every row and card.
             .overlayPreferenceValue(HoverCards.self) { HoverCardLayer(cards: $0) }
+            .onPreferenceChange(HoverCards.self) { board.hoverCardId = $0.last?.id }
             // A chat that just moved: bring its new spot into view.
             .onChange(of: board.scrollTarget) { _, target in
                 guard let target else { return }
@@ -1685,6 +1690,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "openGroup": board.openGroupId ?? "",
             "showing": board.showing.rawValue,
             "quiet": board.quietCount,
+            "hoverCard": board.hoverCardId ?? "",
+            "dragging": board.drag != nil,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state) {
             try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
