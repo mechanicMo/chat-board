@@ -13,7 +13,7 @@ public struct Chat: Identifiable, Equatable, Sendable {
     public var line: String
     public let activeAt: Double
     public let focusedAt: Double
-    public let parentLocalId: String?  // set for a side session the app started from another chat
+    public var parentLocalId: String?  // set for a side session the app started from another chat
     public let finishedAt: Double      // when the chat last finished a turn
     public let viewedAt: Double        // when the person last had the chat in front of them
     public var depth = 0               // 1 when drawn under its parent

@@ -830,6 +830,23 @@ test("order", "the last reply card goes away while a chat is dragged, and opens 
 
 // Archive and notices
 
+// Changes a made-up chat's record the way Claude does once it has carried something out, and puts it back after.
+func editRecord(_ localId: String, _ change: (inout [String: Any]) -> Void) throws {
+    let path = demoDir + "/records/demo/\(localId).json"
+    guard var record = json(path) else { throw Failure(message: "no record for \(localId)") }
+    change(&record)
+    try JSONSerialization.data(withJSONObject: record).write(to: URL(fileURLWithPath: path), options: .atomic)
+}
+func setArchived(_ row: Row, _ archived: Bool) throws { try editRecord(row.localId) { $0["isArchived"] = archived } }
+func isListed(_ row: Row) -> Bool { board().rows.contains { $0.id == row.id } }
+// Lists made-up chats again, but only after the board's 3-second refresh has seen them archived. Put back sooner, the
+// board never learns the archive worked and says so 15 seconds later, in the middle of another test.
+func unarchive(_ rows: [Row]) {
+    pause(4)
+    for row in rows { try? setArchived(row, false) }
+    _ = waitFor(6) { rows.allSatisfy(isListed) }
+}
+
 // Archiving goes through Claude's own window: its "More options for <title>" button, then Archive in that menu.
 test("archive", "Archive from the right-click menu presses Archive in Claude's menu for that chat and says so") {
     let row = board().rows.first { $0.depth == 0 }!
@@ -841,7 +858,43 @@ test("archive", "Archive from the right-click menu presses Archive in Claude's m
     try pressMenuItem("Archive")
     try check(waitFor(8) { standInEvents().dropFirst(logged).contains { $0.event == "archive" && $0.value == row.title } },
               "the stand-in's Archive item was never pressed for \(row.title)")
+    try setArchived(row, true)
+    defer { unarchive([row]) }
     try check(waitFor(3) { board().notice == "Archived \(row.title)." }, "the notice says \"\(board().notice)\"")
+    try check(!waitFor(17) { isListed(row) || board().notice.hasPrefix("Claude didn't") }, "the archived chat came back")
+}
+
+test("archive", "two chats archived one right after the other both leave at once, and both are archived in Claude") {
+    let rows = Array(board().rows.filter { $0.depth == 0 }.prefix(2))
+    try startStandIn(chats: rows.map(\.title))
+    defer { try? startStandIn() }
+    try focusStandIn()
+    let logged = standInEvents().count
+    defer { unarchive(rows) }
+    for row in rows {
+        try rightClick(center(board().rows.first { $0.id == row.id }!.frame))
+        try pressMenuItem("Archive")
+        try check(waitFor(1) { !isListed(row) }, "\(row.title) was still listed a second after Archive")
+    }
+    for row in rows {
+        try check(waitFor(10) { standInEvents().dropFirst(logged).contains { $0.event == "archive" && $0.value == row.title } },
+                  "the Archive item was never pressed for \(row.title)")
+        try setArchived(row, true)
+    }
+}
+
+test("archive", "a chat Claude says it archived but still lists comes back after 15 seconds, and the board says so") {
+    let row = board().rows.first { $0.depth == 0 }!
+    let order = board().rows.map(\.id)
+    try startStandIn(chats: [row.title])
+    defer { try? startStandIn() }
+    try focusStandIn()
+    try rightClick(center(board().rows.first { $0.id == row.id }!.frame))
+    try pressMenuItem("Archive")
+    try check(waitFor(1) { !isListed(row) }, "\(row.title) was still listed a second after Archive")
+    try check(waitFor(24) { isListed(row) }, "\(row.title) never came back")
+    try check(board().notice == "Claude didn't archive \(row.title). Try it from Claude's sidebar.", "the notice says \"\(board().notice)\"")
+    try check(board().rows.map(\.id) == order, "it came back somewhere else")
 }
 
 // Mo, 2026-12-14: archiving a regular chat left Claude on it. A chat missing from Claude's sidebar is opened to
@@ -861,6 +914,8 @@ test("archive", "a chat that has to be opened to archive it goes back to the cha
     try pressMenuItem("Archive")
     try check(waitFor(12) { standInEvents().dropFirst(logged).contains { $0.event == "archive" && $0.value == row.title } },
               "the Archive item was never pressed for \(row.title)")
+    try setArchived(row, true)
+    defer { unarchive([row]) }
     try check(waitFor(3) { board().notice == "Archived \(row.title)." }, "the notice says \"\(board().notice)\"")
     try check(waitFor(3) { openedLinks().count >= opened + 2 }, "links opened: \(openedLinks().dropFirst(opened))")
     let links = Array(openedLinks().dropFirst(opened))
@@ -869,13 +924,48 @@ test("archive", "a chat that has to be opened to archive it goes back to the cha
 }
 
 test("archive", "a chat Claude doesn't show is not archived, and the board says so") {
+    let order = board().rows.map(\.id)
     let row = board().rows.filter { $0.depth == 0 }[1]
     let logged = standInEvents().count
     try rightClick(center(row.frame))
     try pressMenuItem("Archive")
+    try check(waitFor(1) { !isListed(row) }, "\(row.title) was still listed a second after Archive")
     try check(waitFor(12) { board().notice == "Couldn't archive \(row.title): Claude doesn't show that chat." },
               "after 12 s the notice says \"\(board().notice)\"")
     try check(!standInEvents().dropFirst(logged).contains { $0.event == "archive" }, "something was archived anyway")
+    try check(waitFor(1) { board().rows.map(\.id) == order }, "its row didn't come back to the same place")
+}
+
+// "Detach to top level" is carried out by an open chat's mod; here the test answers the board's request itself.
+func detachSideChat() throws -> (row: Row, order: [String]) {
+    let order = board().rows.map(\.id)
+    guard let row = board().rows.first(where: { $0.depth > 0 }) else { throw Failure(message: "no side chat on the board") }
+    _ = try scrollIntoView(row.title) { board().rows.first { $0.id == row.id }?.frame }
+    try rightClick(center(board().rows.first { $0.id == row.id }!.frame))
+    try pressMenuItem("Detach to top level")
+    try check(waitFor(1) { board().rows.first { $0.id == row.id }?.depth == 0 }, "\(row.title) was still under its parent a second later")
+    return (row, order)
+}
+func answerDetach(_ row: Row, _ text: String) throws {
+    let base = shareDir + "/requests/detach-\(row.localId)"
+    try check(FileManager.default.fileExists(atPath: base + ".json"), "the board left no request for \(row.title)")
+    try JSONSerialization.data(withJSONObject: ["text": text]).write(to: URL(fileURLWithPath: base + ".result.json"), options: .atomic)
+}
+
+test("archive", "a side chat Claude refuses to detach moves out at once, then goes back under its parent") {
+    let (row, order) = try detachSideChat()
+    try answerDetach(row, "Couldn't detach \(row.title): no.")
+    try check(waitFor(6) { board().notice == "Couldn't detach \(row.title): no." }, "the notice says \"\(board().notice)\"")
+    try check(waitFor(1) { board().rows.map(\.id) == order }, "the board didn't go back to how it was")
+    try check(board().rows.first { $0.id == row.id }?.depth == row.depth, "\(row.title) isn't back under its parent")
+}
+
+test("archive", "a detached side chat moves out at once and stays out") {
+    let (row, _) = try detachSideChat()
+    try answerDetach(row, "Detached.")
+    try editRecord(row.localId) { $0["lineageDetached"] = true }
+    defer { try? editRecord(row.localId) { $0["lineageDetached"] = nil }; pause(4) }
+    try check(!waitFor(20) { board().rows.first { $0.id == row.id }?.depth != 0 }, "\(row.title) went back under its parent")
 }
 
 // How many menu windows the board has on screen, read from the window server rather than accessibility, so a

@@ -107,7 +107,8 @@ final class BoardModel: ObservableObject {
 
     private var recordCache: [String: (mtime: Double, record: [String: Any])] = [:]
     private var rowCache: [String: (mtime: Double, row: [String: Any])] = [:]
-    private var pendingDetach: [String: String] = [:]   // localId -> title
+    // Archives and detaches Claude is still carrying out, drawn as done already (see ChatBoardCore/Optimistic.swift).
+    private var optimistic = Optimistic()
     private var pendingRename: [String: (title: String, name: String, answeredAt: Double?)] = [:]   // by localId
     private var timer: Timer?
     private var configWasUnreadable = false
@@ -229,9 +230,13 @@ final class BoardModel: ObservableObject {
         let everything = configWasUnreadable ? [] : list + claudeChats
         everyChat = everything
         let now = Date().timeIntervalSince1970 * 1000
-        fileNewChats(everything, now: now)
-        list = ClaudeChats.visible(everything, showing: showing, layout: layout, now: now)
-        let quiet = showing == .both ? everything.filter { $0.source == .chat }.count - list.filter { $0.source == .chat }.count : 0
+        if !configWasUnreadable { settleSteps(now: now) }
+        let filed = optimistic.filed(everything)
+        fileNewChats(filed, now: now)
+        // Only what is drawn leaves the archived chats out: filing without them would break up their cards.
+        let present = optimistic.shown(filed)
+        list = ClaudeChats.visible(present, showing: showing, layout: layout, now: now)
+        let quiet = showing == .both ? present.filter { $0.source == .chat }.count - list.filter { $0.source == .chat }.count : 0
         if quiet != quietCount { quietCount = quiet }
         let limit = Config.coldAfterMinutes(from: FileManager.default.contents(atPath: shareDir + "/config.json"))
         if limit != coldAfterMinutes { coldAfterMinutes = limit }
@@ -241,7 +246,6 @@ final class BoardModel: ObservableObject {
         if let settled = Board.settledOrder(next, saved: saved) { writeOrder(settled) }
         if next != chats { chats = next }
         refreshLayout(list)
-        settleDetaches()
         revealMoved()
         // The tag stays until the person looks at the chat: a focus stamped after the move clears it.
         for chat in list where movedHere[chat.id] != nil && chat.focusedAt > (movedHere[chat.id] ?? 0) + 1500 {
@@ -267,7 +271,7 @@ final class BoardModel: ObservableObject {
         }
         if !everything.isEmpty {
             let updated = AutoFile.update(layout, chats: everything, priorOrder: readOrder(), now: now,
-                                          regularKnown: claudeChatsKnown)
+                                          regularKnown: claudeChatsKnown, leaving: optimistic.leaving)
             if updated != layout { layout = updated; saveLayout() }
         }
     }
@@ -348,7 +352,8 @@ final class BoardModel: ObservableObject {
     func pin(_ chat: Chat) { apply(Moves.pin(layout, chat.id)) }
     // Unpinned, a chat is filed again at once like a new chat: its project's card, else just below the pinned chats.
     func unpin(_ chat: Chat) {
-        apply(AutoFile.update(Moves.unpin(layout, chat.id), chats: chats, priorOrder: readOrder()))
+        apply(AutoFile.update(Moves.unpin(layout, chat.id), chats: optimistic.filed(everyChat), priorOrder: readOrder(),
+                              regularKnown: claudeChatsKnown, leaving: optimistic.leaving))
     }
 
     // Project cards pin too, with their chats (Mo, 2026-12-10). Unpinned, a card goes just below the pinned items.
@@ -774,68 +779,121 @@ final class BoardModel: ObservableObject {
     }
 
     // Archives through Claude's own window (see ClaudeArchive.swift). A plugin can't archive from a chat in auto mode.
+    // The row goes at once. Claude's menus are worked one chat at a time, so more archives wait their turn.
     private var archiving: ClaudeArchive?
+    private var archiveQueue: [Chat] = []
 
     func archive(_ chat: Chat) {
-        guard archiving == nil else { notice.text = "Still archiving the last one..."; return }
+        guard optimistic.archives[chat.id] == nil else { return }
+        optimistic.startArchive(chat, chats: everyChat, layout: layout)
+        archiveQueue.append(chat)
         notice.text = "Archiving \(chat.title)..."
+        reload(force: true)
+        archiveNext()
+    }
+
+    private func archiveNext() {
+        guard archiving == nil, !archiveQueue.isEmpty else { return }
+        let asked = archiveQueue.removeFirst()
+        // Claude may have archived or renamed it while it waited; its buttons go by the name it has now.
+        guard let chat = everyChat.first(where: { $0.id == asked.id }) else {
+            optimistic.failArchive(asked.id, layout: &layout)
+            return archiveNext()
+        }
         // A chat missing from Claude's sidebar (every regular chat, since Claude shows the Code list) is opened so
         // its header's menu can be used. Remember where Mo was so a good archive puts him back there, as answering does.
         let before = chats.first { $0.id == currentId && $0.id != chat.id }
         let front = NSWorkspace.shared.frontmostApplication
         var openedIt = false
         let job = ClaudeArchive(title: chat.title, openChat: { [weak self] in openedIt = true; self?.open(chat) }) { [weak self] message in
-            self?.notice.text = message
-            self?.archiving = nil
-            // A failed archive stays on that chat so the reason is in view.
-            guard message.hasPrefix("Archived") else { return }
-            if openedIt { self?.goBack(to: before, front: front) }
-            // The click is only a claim until the chat leaves the list. The list refreshes every few seconds and
-            // Claude can take a moment to save, so this keeps looking for 15 seconds and only speaks up if it never goes.
-            self?.confirmGone(chat, checks: 15)
+            guard let self else { return }
+            self.archiving = nil
+            if message.hasPrefix("Archived") {
+                self.notice.text = message
+                // The click is only a claim until the chat leaves Claude's list: settleSteps waits for that.
+                self.optimistic.archiveAnswered(chat.id, at: Date().timeIntervalSince1970 * 1000)
+                if openedIt { self.goBack(to: before, front: front) }
+            } else {
+                // A failed archive stays on that chat so the reason is in view, and its row comes back.
+                self.putBackArchive(chat.id, saying: message)
+                self.reload(force: true)
+            }
+            // After goBack has handed the front back, so the next one remembers the right app.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.archiveNext() }
         }
         archiving = job
         job.start()
     }
 
-    private func confirmGone(_ chat: Chat, checks: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.chats.contains(where: { $0.id == chat.id }) else { return }
-            if checks > 1 { return self.confirmGone(chat, checks: checks - 1) }
-            self.notice.text = "Claude didn't archive \(chat.title). Try it from Claude's sidebar."
+    // Both put-backs leave the redraw to the reload they run in, or that follows them.
+    private func putBackArchive(_ id: String, saying message: String) {
+        optimistic.failArchive(id, layout: &layout)
+        showPutBack(id, message)
+    }
+
+    private func putBackDetach(_ localId: String, saying message: String) {
+        optimistic.failDetach(localId, layout: &layout)
+        guard let id = everyChat.first(where: { $0.localId == localId })?.id else { notice.text = message; return }
+        pendingReveal[id] = nil
+        movedHere[id] = nil
+        showPutBack(id, message)
+    }
+
+    private func showPutBack(_ id: String, _ message: String) {
+        saveLayout()
+        notice.text = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.scrollTarget = id }
+    }
+
+    // Drops the steps Claude's list now shows as done, and puts back the ones that failed or never landed.
+    private func settleSteps(now: Double) {
+        readDetachAnswers(now: now)
+        let late = optimistic.settle(everyChat, now: now)
+        for id in late.archives {
+            guard let title = optimistic.archives[id]?.title else { continue }
+            putBackArchive(id, saying: "Claude didn't archive \(title). Try it from Claude's sidebar.")
+        }
+        for localId in late.detaches {
+            guard let title = optimistic.detaches[localId]?.title else { continue }
+            putBackDetach(localId, saying: "Claude didn't move \(title) to top level.")
         }
     }
 
+    // The chat is drawn at its new spot at once (revealMoved shows where); settleSteps puts it back if Claude refuses.
     func detach(_ chat: Chat) {
-        guard let parent = chat.parentLocalId else { return }
+        guard let parent = chat.parentLocalId, optimistic.detaches[chat.localId] == nil else { return }
         let dir = shareDir + "/requests"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        clearDetachFiles(chat.localId)
         // Session ids too: a chat's mod always knows its own, but only learns the app's id once it finds its record.
         let request = DetachRequest(localId: chat.localId, parentLocalId: parent, title: chat.title,
-                                    sessionId: chat.id, parentSessionId: chats.first(where: { $0.localId == parent })?.id)
-        if let data = request.data() {
-            FileManager.default.createFile(atPath: "\(dir)/\(request.fileName)", contents: data)
+                                    sessionId: chat.id, parentSessionId: everyChat.first(where: { $0.localId == parent })?.id)
+        guard let data = request.data(), FileManager.default.createFile(atPath: "\(dir)/\(request.fileName)", contents: data) else {
+            notice.text = "Couldn't move \(chat.title): the request file couldn't be written."
+            return
         }
-        pendingDetach[chat.localId] = chat.title
-        notice.text = "Moving \(chat.title) to top level..."
+        optimistic.startDetach(chat, layout: layout)
+        pendingReveal[chat.id] = Date().timeIntervalSince1970 * 1000 + 30000
+        reload(force: true)
+    }
+
+    private func clearDetachFiles(_ localId: String) {
+        for name in DetachRequest.fileNames(localId) { try? FileManager.default.removeItem(atPath: "\(shareDir)/requests/\(name)") }
     }
 
     // Only the side chat itself or the chat that started it can do this, so one of them has to be open.
-    private func settleDetaches() {
-        for (localId, title) in pendingDetach {
-            let clear = { for name in DetachRequest.fileNames(localId) { try? FileManager.default.removeItem(atPath: "\(shareDir)/requests/\(name)") } }
+    private func readDetachAnswers(now: Double) {
+        for (localId, step) in optimistic.detaches where step.answeredAt == nil {
             if let result = json("\(shareDir)/requests/\(DetachRequest.resultFileName(localId))") {
-                notice.text = result["text"] as? String ?? "Moved \(title) to top level."
-                if let id = chats.first(where: { $0.localId == localId })?.id {
-                    pendingReveal[id] = Date().timeIntervalSince1970 * 1000 + 30000
+                clearDetachFiles(localId)
+                if let text = result["text"] as? String, text.hasPrefix("Couldn't") {
+                    putBackDetach(localId, saying: text)
+                } else {
+                    optimistic.detachAnswered(localId, at: now)
                 }
-                pendingDetach[localId] = nil
-                clear()
-            } else if let request = json("\(shareDir)/requests/detach-\(localId).json"),
-                      Date().timeIntervalSince1970 * 1000 - number(request["at"]) > 20000 {
-                notice.text = "Couldn't move \(title): open it, or the chat that started it, and try again."
-                pendingDetach[localId] = nil
-                clear()
+            } else if let request = json("\(shareDir)/requests/detach-\(localId).json"), now - number(request["at"]) > 20000 {
+                clearDetachFiles(localId)
+                putBackDetach(localId, saying: "Couldn't move \(step.title): open it, or the chat that started it, and try again.")
             }
         }
     }

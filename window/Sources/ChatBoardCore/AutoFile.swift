@@ -31,7 +31,8 @@ public enum AutoFile {
     // `regularKnown` is false until Claude's list of regular chats has been read once: until then a group's regular
     // chats count as still open, so a card of them isn't broken up on every launch or while the list can't be read.
     public static func update(_ start: BoardLayout, chats: [Chat], priorOrder: [String] = [],
-                              now: Double = Date().timeIntervalSince1970 * 1000, regularKnown: Bool = true) -> BoardLayout {
+                              now: Double = Date().timeIntervalSince1970 * 1000, regularKnown: Bool = true,
+                              leaving: Set<String> = []) -> BoardLayout {
         var layout = start
         flattenSections(&layout)
         let localIds = Set(chats.map(\.localId))
@@ -80,7 +81,8 @@ public enum AutoFile {
             layout.filedAs[chat.id] = filing(chat)
         }
 
-        let titles = Dictionary(roots.map { ($0.id, filing($0)) }, uniquingKeysWith: { first, _ in first })
+        // A chat on its way out (see Optimistic.swift) keeps its place and its card, but no new card forms around it.
+        let titles = Dictionary(roots.filter { !leaving.contains($0.id) }.map { ($0.id, filing($0)) }, uniquingKeysWith: { first, _ in first })
         formGroups(&layout, titles: titles)
         var open = present
         if !regularKnown {
