@@ -883,3 +883,50 @@ test('a refused server lookup leaves its reason on the row instead of failing si
   expect(row.serverError.text).toContain('Not run: in auto mode')
   expect(row.server).toBeUndefined()
 })
+
+const USAGE_PATH = '/Users/alex/.claude/chat-hud/usage.json'
+const appAnswer = { plan: { status: 'ok', plan: 'Max', windows: [
+  { label: 'Weekly · all models', percentUsed: 32, resetsAt: '2026-12-19T23:59:59.574Z', resetsIn: '4d' },
+  { label: 'Weekly · Fable', percentUsed: 24, resetsAt: '2026-12-19T23:59:59.574Z', resetsIn: '4d' },
+] } }
+
+test('the usage limits are read from the app once, shared, and read again only when old', async ($, on) => {
+  const clock = mock.clock(on, { now: 1793900000000 })
+  const { files } = engine(on, answered)
+  let reads = 0
+  on('mcp.call', (_: unknown, e: any) => {
+    if (JSON.stringify(e).includes('get_usage')) reads++
+    return { value: { content: [{ type: 'text', text: JSON.stringify(appAnswer) }] } }
+  })
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  await clock.advance(61000)
+  await clock.settle()
+  const saved = JSON.parse(files.get(USAGE_PATH)!.text)
+  expect(saved.plan).toBe('Max')
+  expect(saved.windows.map((one: any) => one.percentUsed)).toEqual([32, 24])
+  expect(saved.history.length).toBe(1)
+  expect(reads).toBe(1)
+  await clock.advance(120000)
+  await clock.settle()
+  expect(reads).toBe(1)
+  await clock.advance(180000)
+  await clock.settle()
+  expect(reads).toBe(2)
+  expect(JSON.parse(files.get(USAGE_PATH)!.text).history.length).toBe(1)
+})
+
+test("without the app's usage tool the engine's figures stand in, but never over a recent reading", async ($, on) => {
+  const clock = mock.clock(on, { now: 1793900000000 })
+  const { files } = engine(on, answered)
+  on('mcp.call', () => ({ deny: 'no such server' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'seven_day', percentUsed: 40 }] } }))
+  const recent = JSON.stringify({ at: 1793900000000, plan: 'Max', windows: appAnswer.plan.windows, history: [] })
+  files.set(USAGE_PATH, { text: recent, mtimeMs: 1 })
+  await $.session.start({ cwd: '/Users/alex/projects' } as any)
+  await clock.advance(10 * 60000)
+  await clock.settle()
+  expect(files.get(USAGE_PATH)!.text).toBe(recent)
+  await clock.advance(6 * 60000)
+  await clock.settle()
+  expect(JSON.parse(files.get(USAGE_PATH)!.text).windows).toEqual([{ label: 'Weekly · all models', percentUsed: 40 }])
+})

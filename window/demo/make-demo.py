@@ -111,6 +111,19 @@ json.dump({"sessionId": summary_local, "cliSessionId": summary_cli, "title": "[b
 json.dump({"sessionId": summary_cli, "localId": summary_local, "userAt": finished - 3 * min_, "repliedAt": finished,
            "phase": "idle"}, open(os.path.join(rows, summary_cli + ".json"), "w"))
 
+# The plan's usage limits, as the mod writes them: the strip at the bottom. Fable is heading past 100 before its reset.
+def iso(ms):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))
+day = 24 * 60 * min_
+percents = {"5-hour limit": 18, "Weekly · all models": 38, "Weekly · Fable": 61}
+json.dump({"at": now - 2 * min_, "plan": "Max",
+           "windows": [{"label": "5-hour limit", "percentUsed": 18, "resetsAt": iso(now + 130 * min_)},
+                       {"label": "Weekly · all models", "percentUsed": 38, "resetsAt": iso(now + 3.6 * day)},
+                       {"label": "Weekly · Fable", "percentUsed": 61, "resetsAt": iso(now + 3.6 * day)}],
+           "history": [{"at": now - h * 60 * min_, "percents": {k: max(0, v - h) for k, v in percents.items()}}
+                       for h in range(30, 0, -1)]},
+          open(os.path.join(root, "share", "usage.json"), "w"))
+
 # Chats archived today, for the folded "Closed today" list at the bottom.
 for j, (title, ago) in enumerate([("[client] yoga studio - update the prices", 35),
                                   ("[side] recipe app - fix the login bug", 140),

@@ -427,10 +427,17 @@ func dragHolding(from start: CGPoint, hold: CGPoint, seconds: Double, then: () t
 
 func center(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
 
+// Where the list ends: the top of the usage strip, or the bottom of the board without one.
+func listBottom() -> CGFloat {
+    let state = board()
+    guard let strip = state.hits["usage:toggle"], !strip.isNull else { return state.panel.maxY }
+    return strip.minY
+}
+
 // A spot on the board with no row or control under it.
 func blankSpot() -> CGPoint {
-    let panel = board().panel
-    return CGPoint(x: panel.midX, y: panel.maxY - 25)
+    // Just above the usage strip, which fills the bottom of the board.
+    return CGPoint(x: board().panel.midX, y: listBottom() - 25)
 }
 
 // A spot on the board that no row, card or button covers, for dropping something "outside everything". Below the
@@ -1197,7 +1204,8 @@ test("groups", "dropping a loose chat on another loose chat makes a new group of
     try check(waitFor(3) {
         let now = savedLayout().containers
         return (now[pair[0].id] ?? "").hasPrefix("group:") && now[pair[0].id] == now[pair[1].id]
-    }, "the two chats aren't in one new group")
+    }, "the two chats aren't in one new group (dragged \(pair[1].frame) to \(pair[0].frame), list ends at \(listBottom()); "
+        + "now \(board().rows.filter { row in pair.contains { $0.id == row.id } }.map(\.frame)), in \(pair.map { savedLayout().containers[$0.id] ?? "-" }))")
 }
 
 test("groups", "dragging a chat out of its card to a spot outside everything takes it out of its project") {
@@ -1354,7 +1362,7 @@ func show(_ which: String) throws {
 func scrollIntoView(_ what: String, _ frame: () -> CGRect?) throws -> CGRect {
     let panel = board().panel
     for _ in 0..<40 {
-        if let found = frame(), !found.isNull, found.minY > panel.minY + 90, found.maxY < panel.maxY - 10 { return found }
+        if let found = frame(), !found.isNull, found.minY > panel.minY + 90, found.maxY < listBottom() - 10 { return found }
         try guardPointer(CGPoint(x: panel.midX, y: panel.midY))
         mouse(.mouseMoved, CGPoint(x: panel.midX, y: panel.midY))
         CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: -240, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
@@ -1429,6 +1437,35 @@ test("views", "the view chosen survives a restart, and the Code button puts the 
     try focusStandIn()
     try show("code")
     try check(waitFor(3) { regularRows().isEmpty }, "regular chats still listed after the Code button: \(regularRows().map(\.title))")
+}
+
+// MARK: The usage strip
+
+func usageStrip() throws -> CGRect {
+    guard let strip = board().hits["usage:toggle"], !strip.isNull else { throw Failure(message: "no usage strip on the board") }
+    return strip
+}
+
+test("usage", "a click on the usage strip opens every limit and a second one folds it, opening no chat") {
+    let folded = try usageStrip()
+    let links = openedLinks().count
+    try click(center(folded))
+    try check(waitFor(3) { (board().hits["usage:toggle"]?.height ?? 0) > folded.height * 2 },
+              "the strip is still \(board().hits["usage:toggle"]?.height ?? 0) points high, \(folded.height) when folded")
+    try click(center(board().hits["usage:toggle"] ?? folded))
+    try check(waitFor(3) { abs((board().hits["usage:toggle"]?.height ?? 0) - folded.height) < 2 }, "the strip didn't fold again")
+    // Rows scrolled out of sight lie under the strip and still report their place.
+    try check(board().rows.contains { $0.frame.contains(center(folded)) }, "no hidden row lies under the strip, so this proves nothing")
+    try check(openedLinks().count == links, "a click on the strip opened a chat")
+    try assertTypingGoesToStandIn("after clicking the usage strip")
+}
+
+test("usage", "a drag that starts on the usage strip moves no chat") {
+    let strip = try usageStrip()
+    let before = savedOrder()
+    try drag(from: center(strip), to: CGPoint(x: strip.midX, y: strip.minY - 150))
+    pause(0.5)
+    try check(savedOrder() == before, "the order changed")
 }
 
 // MARK: Run

@@ -82,6 +82,10 @@ final class BoardModel: ObservableObject {
     // Chats archived in the last 24 hours, for the folded "Closed today" list at the bottom (see NeedsYou.swift).
     @Published private(set) var closed: [ClosedChat] = []
     @Published var closedOpen = false
+    // The plan's usage limits from usage.json, which the mod writes; nil hides the strip (see UsageView.swift).
+    @Published private(set) var usage: Usage?
+    @Published var usageOpen = false
+    private var usageModified: Double = -1
     // config.json's coldAfterMinutes: a purple or orange chat waiting this long gets its age marked.
     @Published private(set) var coldAfterMinutes = defaultColdAfterMinutes
     // Each open chat's transcript words and Claude's last reply, by chat id (see TranscriptIndex below).
@@ -165,6 +169,12 @@ final class BoardModel: ObservableObject {
     func reload(force: Bool = false) {
         if !force, isPointerHeld() { return }
         let manager = FileManager.default
+        let usagePath = shareDir + "/usage.json"
+        let usageAt = mtime(usagePath)
+        if usageAt != usageModified {
+            usageModified = usageAt
+            usage = Usage.read(manager.contents(atPath: usagePath))
+        }
         var records: [[String: Any]] = []
         if let walker = manager.enumerator(atPath: recordsDir) {
             for case let relative as String in walker where relative.hasSuffix(".json") && (relative as NSString).lastPathComponent.hasPrefix("local_") {
@@ -434,7 +444,7 @@ final class BoardModel: ObservableObject {
     }
 
     func mousePressed(at point: CGPoint) {
-        guard !isSearching, editingId == nil, let node = Drop.pick(at: point, slots: Array(slots.values)) else { press = nil; return }
+        guard !isSearching, editingId == nil, !overUsage(point), let node = Drop.pick(at: point, slots: Array(slots.values)) else { press = nil; return }
         press = (node, point)
     }
 
@@ -599,6 +609,8 @@ final class BoardModel: ObservableObject {
     // ("home:<n>"), for the same reason.
     var hitsInWindow: [String: CGRect] = [:]
 
+    private func overUsage(_ point: CGPoint) -> Bool { hitsInWindow["usage:toggle"]?.contains(point) == true }
+
     // True when the click landed on a chat and opened it.
     @discardableResult
     func click(at point: CGPoint) -> Bool {
@@ -607,6 +619,8 @@ final class BoardModel: ObservableObject {
             if (rowsInWindow[id] ?? hitsInWindow["editing:" + id])?.contains(point) == true { return false }
             commitRename()
         }
+        // Rows scrolled out of sight still report where they are, which can be under the strip, so it is checked first.
+        if overUsage(point) { usageOpen.toggle(); return false }
         // A question's button sits inside its chat's row, so it is checked first.
         if !isSearching, let hit = hitsInWindow.first(where: { $0.key.hasPrefix("answer:") && $0.value.contains(point) })?.key {
             let parts = hit.split(separator: ":", maxSplits: 2).map(String.init)

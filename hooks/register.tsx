@@ -327,6 +327,64 @@ const handleRequests = async ($: EngineInterface) => {
   }
 }
 
+// The plan's usage limits, for the strip at the bottom of Chat Board. The app's own usage tool lists every limit its
+// usage card shows, the per-model ones included; where that isn't there (a phone chat), the engine's own figures stand
+// in, but never over a recent reading from the app. One file for all chats: whichever chat finds it old refreshes it,
+// so many open chats still make one read. It costs no tokens.
+const USAGE_IDLE_MS = 4 * 60000
+const USAGE_AFTER_TURN_MS = 60000
+const USAGE_FALLBACK_MS = 15 * 60000
+const USAGE_SAMPLE_MS = 30 * 60000
+const USAGE_KEEP_MS = 8 * 24 * 60 * 60000
+type UsageWindow = { label: string; percentUsed: number; resetsAt?: string }
+type UsageFile = { at: number; plan: string; windows: UsageWindow[]; history: { at: number; percents: Record<string, number> }[] }
+
+const toWindows = (list: unknown): UsageWindow[] =>
+  (Array.isArray(list) ? list : []).flatMap(one =>
+    one && typeof one.label === 'string' && typeof one.percentUsed === 'number'
+      ? [{ label: one.label, percentUsed: one.percentUsed, ...(typeof one.resetsAt === 'string' ? { resetsAt: one.resetsAt } : {}) }]
+      : [],
+  )
+
+const appUsage = async ($: EngineInterface): Promise<{ plan: string; windows: UsageWindow[] } | null> => {
+  try {
+    const answer = await $.mcp.call('ccd_session_mgmt', 'get_usage', {})
+    if (answer.isError) return null
+    for (const block of answer.content ?? []) {
+      if (!block || typeof block !== 'object' || !('text' in block)) continue
+      const plan = JSON.parse(String((block as { text: unknown }).text))?.plan
+      const windows = plan?.status === 'ok' ? toWindows(plan.windows) : []
+      if (windows.length) return { plan: typeof plan.plan === 'string' ? plan.plan : '', windows }
+    }
+  } catch {}
+  return null
+}
+
+const ENGINE_LABELS: Record<string, string> = { five_hour: '5-hour limit', seven_day: 'Weekly · all models' }
+const engineUsage = async ($: EngineInterface): Promise<UsageWindow[]> =>
+  toWindows((await $.session.usage()).rateLimits.map(one => ({ ...one, label: ENGINE_LABELS[one.kind] ?? one.kind.replace(/_/g, ' ') })))
+
+const refreshUsage = async ($: EngineInterface, maxAge: number) => {
+  if (await isPrivate($)) return
+  const saved = (await readShared($, 'usage.json')) as Partial<UsageFile> | null
+  const now = await $.clock.now()
+  const age = typeof saved?.at === 'number' ? now - saved.at : Infinity
+  if (age < maxAge) return
+  let found = await appUsage($)
+  if (!found) {
+    if (age < USAGE_FALLBACK_MS) return
+    const windows = await engineUsage($)
+    if (windows.length === 0) return
+    found = { plan: typeof saved?.plan === 'string' ? saved.plan : '', windows }
+  }
+  // A reading every half hour is kept for a week, so the board can say how much was used today.
+  const history = (Array.isArray(saved?.history) ? saved.history : []).filter(one => now - one.at < USAGE_KEEP_MS)
+  if (now - (history[history.length - 1]?.at ?? 0) >= USAGE_SAMPLE_MS) {
+    history.push({ at: now, percents: Object.fromEntries(found.windows.map(one => [one.label, one.percentUsed])) })
+  }
+  await writeShared($, 'usage.json', { at: now, ...found, history })
+}
+
 // A phone chat has no app record, so the board can't see its name unless the chat renamed itself in its transcript
 // (Mo, 2026-12-01: "Untitled chat" for a chat the server calls "Let's talk about my LinkedIn employee..."). So a chat
 // with no record asks the server about itself (get_session with no id describes the caller) and saves the answer.
@@ -424,6 +482,7 @@ export const register: Register = on => {
     await registerStatusTool($)
     // Archive and detach requests from the Chat Board window, checked on local disk only.
     $.clock.every(5000, () => handleRequests($))
+    $.clock.every(60000, () => refreshUsage($, USAGE_IDLE_MS).catch(() => {}))
 
     return ran
   })
@@ -454,6 +513,7 @@ export const register: Register = on => {
       if (!chat) await saveServerSelf($).catch(() => {})
       // Back for the next turn if the engine dropped it (see registerStatusTool).
       if (!(await isPrivate($))) await registerStatusTool($).catch(() => {})
+      await refreshUsage($, USAGE_AFTER_TURN_MS).catch(() => {})
     }
     return ran
   })

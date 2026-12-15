@@ -1027,6 +1027,7 @@ struct BoardView: View {
             }
             .onPreferenceChange(DragSlots.self) { board.slots = $0 }
             .onPreferenceChange(WindowFrames.self) { board.rowsInWindow = $0 }
+            if let usage = board.usage { UsageStrip(usage: usage, isOpen: board.usageOpen) }
         }
         .onPreferenceChange(ControlFrames.self) { board.controlsInWindow = $0 }
         // Read here, above both the pinned header and the list, so the banner and breadcrumb report too.
