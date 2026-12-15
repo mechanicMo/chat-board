@@ -101,6 +101,7 @@ struct BoardState {
     var quiet: Int { raw["quiet"] as? Int ?? -1 }
     // The chat whose last reply is open as a card over the list, and whether something is being dragged.
     var hoverCard: String { raw["hoverCard"] as? String ?? "" }
+    var menuOpen: Bool { raw["menuOpen"] as? Bool ?? false }
     var dragging: Bool { raw["dragging"] as? Bool ?? false }
 }
 
@@ -795,6 +796,9 @@ test("order", "dragging a chat down moves it, and the order survives a restart")
 
 // Rests the pointer down each row until one opens its last reply; only the line under a title does.
 func restUntilCardOpens() throws -> (row: Row, at: CGPoint) {
+    // Off every row first: a clicked row stays quiet until the pointer has left it.
+    mouse(.mouseMoved, center(standInWindow()))
+    pause(0.3)
     let list = board().panel
     for row in board().rows where list.contains(row.frame) {
         for part in [0.5, 0.65, 0.8] {
@@ -825,6 +829,29 @@ test("order", "the last reply card goes away while a chat is dragged, and opens 
     try check(wasDragging, "dragging \(row.title) never started a drag")
     try check(during.isEmpty, "the last reply stayed open while \(row.title) was dragged")
     try check(!board().dragging, "the drag never ended")
+    _ = try restUntilCardOpens()
+}
+
+test("order", "a click closes the last reply card, and it stays closed until the pointer leaves the row") {
+    let (row, spot) = try restUntilCardOpens()
+    try click(spot)
+    try check(!waitFor(1.5) { !board().hoverCard.isEmpty }, "the last reply was open after clicking \(row.title)")
+    // A small move on the same row is not a new visit.
+    mouse(.mouseMoved, CGPoint(x: spot.x + 12, y: spot.y))
+    try check(!waitFor(1.2) { !board().hoverCard.isEmpty }, "the last reply came back without leaving \(row.title)")
+    _ = try restUntilCardOpens()
+}
+
+test("order", "the right-click menu closes the last reply card, and it stays closed while the menu is open") {
+    let (row, spot) = try restUntilCardOpens()
+    try rightClick(spot)
+    try check(waitFor(2) { board().menuOpen }, "right-clicking \(row.title) opened no menu")
+    var seen = ""
+    for _ in 0..<6 { let now = board().hoverCard; if !now.isEmpty { seen = now }; pause(0.1) }
+    try press(.escape)
+    try check(waitFor(2) { !board().menuOpen }, "Escape didn't close the menu")
+    try check(seen.isEmpty, "the last reply was open behind the menu of \(row.title)")
+    try check(!waitFor(1.2) { !board().hoverCard.isEmpty }, "the last reply popped open when the menu closed")
     _ = try restUntilCardOpens()
 }
 

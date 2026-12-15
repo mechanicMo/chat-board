@@ -85,9 +85,15 @@ struct ChatRow: View {
     // snapshot's --hover). Where the chat left off, without opening it (research 2026-12-10, complaint 6).
     var leftOff = ""
     var previewHover = false
-    // Something is being dragged on the board: the last reply and the tooltip stay away, since they would cover the
-    // spots to drop on (Mo, 2026-12-14). After the drop the pointer has to rest again before the card opens.
-    var isDragging = false
+    // Something is being dragged, or a menu is open: the last reply and the tooltip stay away, since they would cover
+    // the spots to drop on and the menu (Mo, 2026-12-14).
+    var isBusy = false
+    // Goes up with every press on the board, either button. A press on this row closes its last reply and its tooltip
+    // until the pointer leaves the row and comes back (Mo, 2026-12-14: "any kind of click actions").
+    var presses = 0
+    // Whether the pointer has moved since the last click, drop or menu, so nothing opens under a pointer that is only
+    // sitting where that ended.
+    var hasMovedSinceClick: () -> Bool = { true }
     // Set right after the chat moved (BoardModel.movedHere): a "Moved here" tag until it's opened, and a blue wash
     // that fades over about 5 s (Mo picked option B, 2026-12-11).
     var movedAt: Double? = nil
@@ -99,6 +105,7 @@ struct ChatRow: View {
     @State private var washes = false
     @State private var overButtons = false
     @State private var overLine = false
+    @State private var dismissed = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 7 * scale) {
@@ -237,22 +244,23 @@ struct ChatRow: View {
                 .strokeBorder(Color.accentColor, lineWidth: isSelected ? 2 : 0)
         )
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onHover { isHovered = $0; if !$0 { dismissed = false } }
+        .onChange(of: presses) { if isHovered || overLine { dismissed = true } }
         // A short rest before the last reply opens, so sweeping the pointer across the board doesn't flash cards.
         .task(id: wantsLeftOff) {
             guard wantsLeftOff else { showsLeftOff = false; return }
             try? await Task.sleep(nanoseconds: 450_000_000)
-            if !Task.isCancelled { showsLeftOff = wantsLeftOff }
+            if !Task.isCancelled { showsLeftOff = wantsLeftOff && hasMovedSinceClick() }
         }
         // The last reply floats over the rows below as a card (BoardView draws it), so nothing on the board moves
         // (Mo, 2026-12-11: the in-row version pushed everything down).
         .anchorPreference(key: HoverCards.self, value: .bounds) { bounds in
-            (showsLeftOff || previewHover) && hasLeftOff && !isDragging
+            (showsLeftOff || previewHover) && hasLeftOff && !isBusy && !dismissed
                 ? [HoverCard(id: chat.id, text: leftOff, color: chat.kind.color, scale: scale, bounds: bounds,
                              bar: isCurrent ? Color.white.opacity(0.9) : chat.kind.color.opacity(isUnread ? 1 : 0.4),
                              barWidth: 3 * max(scale, 0.67), tint: isCurrent ? chat.kind.color : nil)] : []
         }
-        .help(isDragging ? "" : chat.line)
+        .help(isBusy || dismissed ? "" : chat.line)
     }
 
     // The small marks under the time: starred, pinned, from the phone, by voice, and which kind of chat it is.
@@ -293,7 +301,7 @@ struct ChatRow: View {
 
     // Low priority chats never open it (Mo, 2026-12-11): only normal and high.
     private var hasLeftOff: Bool { !leftOff.isEmpty && editText == nil && scale >= 1 }
-    private var wantsLeftOff: Bool { hasLeftOff && overLine && !overButtons && !isDragging }
+    private var wantsLeftOff: Bool { hasLeftOff && overLine && !overButtons && !isBusy && !dismissed }
 }
 
 // The hovered row's last reply, passed up to BoardView, which draws it above every row. `bar` and `barWidth` are the
@@ -631,7 +639,8 @@ struct BoardView: View {
                 isPinned: chat.depth == 0 && board.isPinned(chat),
                 waitedTooLong: board.waitedTooLong(chat), leftOff: board.leftOff(chat),
                 previewHover: board.hoverPreview.map { chat.title.localizedCaseInsensitiveContains($0) } ?? false,
-                isDragging: board.drag != nil,
+                isBusy: board.drag != nil || board.isMenuOpen, presses: board.presses,
+                hasMovedSinceClick: { [weak board] in board?.hasMovedSinceClick ?? true },
                 movedAt: board.movedHere[chat.id], mark: board.showing == .both ? chat.source : nil)
             .padding(.leading, indent && chat.depth > 0 ? 18 : 0)
             .background(GeometryReader { geometry in
@@ -1074,6 +1083,8 @@ final class ClickThroughPanel: NSPanel {
     // The board's drag handling: press, move and release, in the window's top-left space. A release returns true
     // when it ended a drag, so that it isn't also taken for a click.
     var onPress: ((CGPoint) -> Void)?
+    // Any button going down on the board, before anything else hears of it.
+    var onAnyPress: (() -> Void)?
     var onDrag: ((CGPoint) -> Void)?
     var onRelease: ((CGPoint) -> Bool)?
 
@@ -1082,6 +1093,7 @@ final class ClickThroughPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { onAnyPress?() }
         if event.type == .leftMouseDown { pressedAt = event.locationInWindow; onPress?(topLeft(event)) }
         if event.type == .leftMouseDragged { onDrag?(topLeft(event)) }
         if event.type == .leftMouseUp, onRelease?(topLeft(event)) == true {
@@ -1509,6 +1521,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.contentView = FirstClickHostingView(rootView: AnyView(BoardView(board: board).background(.regularMaterial)))
         let clickPanel = panel as! ClickThroughPanel
         clickPanel.onClick = { [weak board] point in board?.click(at: point) ?? false }
+        clickPanel.onAnyPress = { [weak board] in board?.pressed() }
+        // Right-click menus are tracked by AppKit, so they are followed here rather than in the rows.
+        for (name, opens) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak board] _ in
+                MainActor.assumeIsolated { board?.menuChanged(open: opens) }
+            }
+        }
         clickPanel.onPress = { [weak board] point in board?.mousePressed(at: point) }
         clickPanel.onDrag = { [weak board] point in board?.mouseDragged(to: point) }
         clickPanel.onRelease = { [weak board] point in board?.mouseReleased(at: point) ?? false }
@@ -1560,9 +1579,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // CHAT_BOARD_STATE=<file>: the end-to-end tests read what the board is showing from here (see e2e/).
         if let statePath = ProcessInfo.processInfo.environment["CHAT_BOARD_STATE"] {
-            Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.writeState(to: statePath) }
             }
+            RunLoop.main.add(timer, forMode: .common)   // keeps writing while a menu is open
         }
         followClaude(NSWorkspace.shared.frontmostApplication)
         // Launching can briefly put another app in front; look again once that settles.
@@ -1692,6 +1712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "quiet": board.quietCount,
             "hoverCard": board.hoverCardId ?? "",
             "dragging": board.drag != nil,
+            "menuOpen": board.isMenuOpen,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state) {
             try? data.write(to: URL(fileURLWithPath: path), options: .atomic)

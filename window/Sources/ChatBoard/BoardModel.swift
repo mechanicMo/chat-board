@@ -381,6 +381,25 @@ final class BoardModel: ObservableObject {
     @Published private(set) var drag: DragState?
     // The chat whose last reply is open as a card, reported by the list for the state file.
     var hoverCardId: String?
+    // Clicks and open menus close the last reply and the tooltip (ChatRow.presses, ChatRow.isBusy).
+    @Published private(set) var presses = 0
+    @Published private(set) var isMenuOpen = false
+    private var lastClickAt: CGPoint?
+
+    func pressed() {
+        presses += 1
+        lastClickAt = NSEvent.mouseLocation
+    }
+
+    func menuChanged(open: Bool) {
+        if isMenuOpen != open { isMenuOpen = open }
+        lastClickAt = NSEvent.mouseLocation
+    }
+
+    var hasMovedSinceClick: Bool {
+        guard let at = lastClickAt else { return true }
+        return hypot(NSEvent.mouseLocation.x - at.x, NSEvent.mouseLocation.y - at.y) > 4
+    }
     private var press: (node: Node, at: CGPoint)?
     private var homeHover: Date?
 
@@ -422,7 +441,7 @@ final class BoardModel: ObservableObject {
     // True when the press was a drag, so the panel doesn't also treat it as a click.
     @discardableResult
     func mouseReleased(at point: CGPoint) -> Bool {
-        defer { press = nil; drag = nil; homeHover = nil }
+        defer { press = nil; drag = nil; homeHover = nil; lastClickAt = NSEvent.mouseLocation }
         guard let drag else { return false }
         if let target = Drop.target(for: drag.node, at: point, slots: Array(slots.values)) {
             apply(Drop.apply(layout, drag.node, target, name: { [chats] other in
