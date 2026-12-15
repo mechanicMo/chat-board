@@ -282,6 +282,8 @@ struct ProjectHeader: View {
     let questionElsewhere: Bool
     let edit: GroupEdit
     let history: LayoutHistory
+    let usage: Usage?
+    let usageOpen: Bool
     @State private var isHovered = false
 
     var body: some View {
@@ -308,7 +310,7 @@ struct ProjectHeader: View {
                 Text("All chats").foregroundStyle(Color.accentColor).background(reportHit("home:crumb-all"))
                 Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
                 if let sectionName {
-                    Text(sectionName).foregroundStyle(Color.accentColor).background(reportHit("home:crumb-section"))
+                    Text(sectionName).foregroundStyle(Color.accentColor).lineLimit(1).background(reportHit("home:crumb-section"))
                     Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
                 }
                 if let parent {
@@ -316,6 +318,11 @@ struct ProjectHeader: View {
                     Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
                 }
                 Text(card.name).fontWeight(.medium).lineLimit(1)
+                if let usage {
+                    Spacer(minLength: 4)
+                    // Drawn over the line rather than in it, so the line is no taller than its text.
+                    UsagePill(usage: usage, isOpen: usageOpen, detail: .bar).frame(height: 15)
+                }
             }
             .font(.system(size: 12))
             .padding(.horizontal, 2)

@@ -327,7 +327,7 @@ const handleRequests = async ($: EngineInterface) => {
   }
 }
 
-// The plan's usage limits, for the strip at the bottom of Chat Board. The app's own usage tool lists every limit its
+// The plan's usage limits, for the readout in Chat Board's header. The app's own usage tool lists every limit its
 // usage card shows, the per-model ones included; where that isn't there (a phone chat), the engine's own figures stand
 // in, but never over a recent reading from the app. One file for all chats: whichever chat finds it old refreshes it,
 // so many open chats still make one read. It costs no tokens.

@@ -21,7 +21,7 @@ A few things help when the board isn't in front of you, or when a chat has been 
 - **Hover for where it left off.** Rest the pointer on a chat for a moment and the start of Claude's last reply opens under its line, so you can pick up a chat without opening it.
 - **Moved here.** When you move a side chat out to the top level (right-click, Detach to top level), the board opens the section and card it lands in, scrolls to it, says where it went, and tags it "Moved here" with a blue wash that fades. The tag goes once you open the chat.
 - **Pull requests.** A chat that opened or works on a pull request shows a small "PR #12" under its time, read from the record Claude keeps for the chat. Merged or closed ones are dimmer.
-- **Usage limits.** A thin strip at the bottom of the board shows the limit to watch: how much is used, when it resets, and whether you'll make it to the reset at this pace. Click it to see every limit on your plan. The tick on each bar is where even use would be by now, and a bar turns red only when that limit is heading past 100%. Reading the numbers uses no tokens.
+- **Usage limits.** A small readout beside the title shows the limit to watch and how much of it is used. Click it to see every limit on your plan, when each resets, and whether you'll make it to the reset at this pace. The tick on each bar is where even use would be by now, and a bar turns red only when that limit is heading past 100%. Reading the numbers uses no tokens.
 - **Claude's own summary.** When a chat didn't report its status this turn, its second line shows the one-line summary Claude itself keeps for the chat, instead of just "Replied at 3:41 PM."
 
 ## Sections and projects

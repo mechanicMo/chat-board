@@ -82,7 +82,7 @@ final class BoardModel: ObservableObject {
     // Chats archived in the last 24 hours, for the folded "Closed today" list at the bottom (see NeedsYou.swift).
     @Published private(set) var closed: [ClosedChat] = []
     @Published var closedOpen = false
-    // The plan's usage limits from usage.json, which the mod writes; nil hides the strip (see UsageView.swift).
+    // The plan's usage limits from usage.json, which the mod writes; nil hides the readout (see UsageView.swift).
     @Published private(set) var usage: Usage?
     @Published var usageOpen = false
     private var usageModified: Double = -1
@@ -647,7 +647,9 @@ final class BoardModel: ObservableObject {
     // ("home:<n>"), for the same reason.
     var hitsInWindow: [String: CGRect] = [:]
 
-    private func overUsage(_ point: CGPoint) -> Bool { hitsInWindow["usage:toggle"]?.contains(point) == true }
+    private func overUsage(_ point: CGPoint) -> Bool {
+        ["usage:toggle", "usage:panel"].contains { hitsInWindow[$0]?.contains(point) == true }
+    }
 
     // True when the click landed on a chat and opened it.
     @discardableResult
@@ -657,8 +659,10 @@ final class BoardModel: ObservableObject {
             if (rowsInWindow[id] ?? hitsInWindow["editing:" + id])?.contains(point) == true { return false }
             commitRename()
         }
-        // Rows scrolled out of sight still report where they are, which can be under the strip, so it is checked first.
+        // Rows report where they are even when the usage panel covers them or they are scrolled up behind the header,
+        // so usage is checked first. A click anywhere else closes the panel and still does what it was for.
         if overUsage(point) { usageOpen.toggle(); return false }
+        usageOpen = false
         // A question's button sits inside its chat's row, so it is checked first.
         if !isSearching, let hit = hitsInWindow.first(where: { $0.key.hasPrefix("answer:") && $0.value.contains(point) })?.key {
             let parts = hit.split(separator: ":", maxSplits: 2).map(String.init)

@@ -111,7 +111,7 @@ json.dump({"sessionId": summary_local, "cliSessionId": summary_cli, "title": "[b
 json.dump({"sessionId": summary_cli, "localId": summary_local, "userAt": finished - 3 * min_, "repliedAt": finished,
            "phase": "idle"}, open(os.path.join(rows, summary_cli + ".json"), "w"))
 
-# The plan's usage limits, as the mod writes them: the strip at the bottom. Fable is heading past 100 before its reset.
+# The plan's usage limits, as the mod writes them: the readout in the header. Fable is heading past 100 before its reset.
 def iso(ms):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))
 day = 24 * 60 * min_

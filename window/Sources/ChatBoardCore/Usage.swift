@@ -13,6 +13,13 @@ public struct UsageWindow: Equatable, Sendable {
     public init(name: String, percent: Double, resetsAt: Date?, length: TimeInterval?) {
         self.name = name; self.percent = percent; self.resetsAt = resetsAt; self.length = length
     }
+
+    // One word for the header: "Week", "Fable", "5-hour".
+    public var shortName: String {
+        if name == "Week, all models" { return "Week" }
+        if name.hasPrefix("Week, ") { return String(name.dropFirst(6)) }
+        return name.hasSuffix(" limit") ? String(name.dropLast(6)) : name
+    }
 }
 
 public struct Usage: Equatable, Sendable {
@@ -31,7 +38,7 @@ public struct Usage: Equatable, Sendable {
         self.at = at; self.plan = plan; self.windows = windows; self.history = history
     }
 
-    // nil when there is no file, it can't be read, or it lists no limits: the board then shows no strip at all.
+    // nil when there is no file, it can't be read, or it lists no limits: the board then shows no readout.
     public static func read(_ data: Data?) -> Usage? {
         guard let data, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let at = (object["at"] as? NSNumber)?.doubleValue, at > 0 else { return nil }

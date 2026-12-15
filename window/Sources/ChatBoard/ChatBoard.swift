@@ -947,7 +947,10 @@ struct BoardView: View {
             // At the narrowest width the three buttons get slimmer, so the title is never broken onto two lines.
             ViewThatFits(in: .horizontal) {
                 titleRow(spacing: 8, button: 30)
-                titleRow(spacing: 4, button: 24)
+                titleRow(spacing: 8, button: 30, usage: .bar)
+                titleRow(spacing: 4, button: 24, usage: .bar)
+                titleRow(spacing: 4, button: 24, usage: .number)
+                titleRow(spacing: 4, button: 24, usage: nil)
             }
             HStack(alignment: .top, spacing: 6) {
                 counts
@@ -974,11 +977,12 @@ struct BoardView: View {
 
     // Which chats the board lists: Claude's regular chats, Claude Code's, or both. The first two sit in the order
     // of Claude's own sidebar. Clicks arrive through the panel like every other click on the board (BoardModel.click).
-    private func titleRow(spacing: CGFloat, button: CGFloat) -> some View {
+    private func titleRow(spacing: CGFloat, button: CGFloat, usage detail: UsagePill.Detail? = .name) -> some View {
         HStack(alignment: .center, spacing: spacing) {
             Text("Chats").font(.system(size: 20, weight: .bold)).lineLimit(1).fixedSize()
             searchButton
             Spacer(minLength: 0)
+            if let detail, let usage = board.usage { UsagePill(usage: usage, isOpen: board.usageOpen, detail: detail) }
             selector(button: button)
         }
     }
@@ -1009,7 +1013,8 @@ struct BoardView: View {
             // Pinned: everything above the scrolling list stays put while it scrolls.
             if let card {
                 ProjectHeader(card: card, sectionName: board.openSectionName, parent: board.openParent, total: board.chats.count,
-                              questionElsewhere: board.questionElsewhere, edit: groupEdit(card.id), history: board.history)
+                              questionElsewhere: board.questionElsewhere, edit: groupEdit(card.id), history: board.history,
+                              usage: board.usage, usageOpen: board.usageOpen)
                     .contextMenu { Button("Rename group") { board.renameGroup(card.id) } }
             } else {
                 boardHeader
@@ -1044,7 +1049,8 @@ struct BoardView: View {
             }
             .onPreferenceChange(DragSlots.self) { board.slots = $0 }
             .onPreferenceChange(WindowFrames.self) { board.rowsInWindow = $0 }
-            if let usage = board.usage { UsageStrip(usage: usage, isOpen: board.usageOpen) }
+            // Every usage limit, floating over the top of the list so opening it moves nothing.
+            .overlay(alignment: .top) { if board.usageOpen, let usage = board.usage { UsagePanel(usage: usage) } }
         }
         .onPreferenceChange(ControlFrames.self) { board.controlsInWindow = $0 }
         // Read here, above both the pinned header and the list, so the banner and breadcrumb report too.

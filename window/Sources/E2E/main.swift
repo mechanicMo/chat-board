@@ -429,17 +429,12 @@ func dragHolding(from start: CGPoint, hold: CGPoint, seconds: Double, then: () t
 
 func center(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
 
-// Where the list ends: the top of the usage strip, or the bottom of the board without one.
-func listBottom() -> CGFloat {
-    let state = board()
-    guard let strip = state.hits["usage:toggle"], !strip.isNull else { return state.panel.maxY }
-    return strip.minY
-}
+// Where the list ends.
+func listBottom() -> CGFloat { board().panel.maxY }
 
 // A spot on the board with no row or control under it.
 func blankSpot() -> CGPoint {
-    // Just above the usage strip, which fills the bottom of the board.
-    return CGPoint(x: board().panel.midX, y: listBottom() - 25)
+    CGPoint(x: board().panel.midX, y: listBottom() - 25)
 }
 
 // A spot on the board that no row, card or button covers, for dropping something "outside everything". Below the
@@ -1618,43 +1613,80 @@ test("views", "the view chosen survives a restart, and the Code button puts the 
     try check(waitFor(3) { regularRows().isEmpty }, "regular chats still listed after the Code button: \(regularRows().map(\.title))")
 }
 
-// MARK: The usage strip
+// MARK: Usage limits
 
-func usageStrip() throws -> CGRect {
-    guard let strip = board().hits["usage:toggle"], !strip.isNull else { throw Failure(message: "no usage strip on the board") }
-    return strip
+func usagePill() throws -> CGRect {
+    guard let pill = board().hits["usage:toggle"], !pill.isNull else { throw Failure(message: "no usage readout on the board") }
+    return pill
 }
 
-test("usage", "a click on the usage strip opens every limit and a second one folds it, opening no chat") {
-    let folded = try usageStrip()
-    // Rows scrolled out of sight lie under the strip and still report their place. Nudge the list until one is
-    // behind the strip's middle, and not a gap or a card's name, so the clicks below prove the strip is on top.
-    func rowBehind() -> Bool { board().rows.contains { $0.frame.contains(center(folded)) } }
+func usagePanel() -> CGRect? { board().hits["usage:panel"].flatMap { $0.isNull ? nil : $0 } }
+
+test("usage", "the usage readout shares the title's line, and opening it moves no chat") {
+    try scrollBoardToTop()
+    let pill = try usagePill()
+    guard let selector = board().hits["view:code"], !selector.isNull else { throw Failure(message: "no view buttons") }
+    try check(abs(pill.midY - selector.midY) < 3 && pill.height <= selector.height + 4, "readout \(pill) isn't on the line of \(selector)")
+    let before = Dictionary(uniqueKeysWithValues: board().rows.map { ($0.id, $0.frame) })
+    try click(center(pill))
+    try check(waitFor(3) { usagePanel() != nil }, "the limits didn't open")
+    let after = Dictionary(uniqueKeysWithValues: board().rows.map { ($0.id, $0.frame) })
+    try check(before == after, "opening the limits moved the list")
+    try click(center(pill))
+    try check(waitFor(3) { usagePanel() == nil }, "a second click didn't close the limits")
+}
+
+test("usage", "a click on the readout or the open limits opens no chat behind them, and closes the limits") {
+    let pill = try usagePill()
+    // Rows scrolled up behind the header still report their place. Nudge the list until one lies behind the readout,
+    // so the clicks below prove the readout comes first.
+    func rowBehind(_ point: CGPoint) -> Bool { board().rows.contains { $0.frame.contains(point) } }
     try scrollBoardToTop()
     let middle = CGPoint(x: board().panel.midX, y: board().panel.midY)
-    for _ in 0..<20 where !rowBehind() {
+    for _ in 0..<30 where !rowBehind(center(pill)) {
         try guardPointer(middle)
         mouse(.mouseMoved, middle)
         CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: -15, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
         pause(0.25)
     }
-    try check(rowBehind(), "no hidden row lies under the strip, so this proves nothing")
+    try check(rowBehind(center(pill)), "no hidden row lies behind the readout, so this proves nothing")
     let links = openedLinks().count
-    try click(center(folded))
-    try check(waitFor(3) { (board().hits["usage:toggle"]?.height ?? 0) > folded.height * 2 },
-              "the strip is still \(board().hits["usage:toggle"]?.height ?? 0) points high, \(folded.height) when folded")
-    try click(center(board().hits["usage:toggle"] ?? folded))
-    try check(waitFor(3) { abs((board().hits["usage:toggle"]?.height ?? 0) - folded.height) < 2 }, "the strip didn't fold again")
-    try check(openedLinks().count == links, "a click on the strip opened a chat")
-    try assertTypingGoesToStandIn("after clicking the usage strip")
+    try click(center(pill))
+    try check(waitFor(3) { usagePanel() != nil }, "the limits didn't open")
+    guard let panel = usagePanel(), let row = board().rows.first(where: { panel.contains(center($0.frame)) }) else {
+        throw Failure(message: "no row lies behind the open limits, so this proves nothing")
+    }
+    try click(center(row.frame))
+    try check(waitFor(3) { usagePanel() == nil }, "a click on the limits didn't close them")
+    try check(openedLinks().count == links, "a click on the limits opened a chat")
+    try assertTypingGoesToStandIn("after clicking the usage limits")
+    try scrollBoardToTop()
 }
 
-test("usage", "a drag that starts on the usage strip moves no chat") {
-    let strip = try usageStrip()
+test("usage", "a click outside the open limits closes them and still opens the chat it was on") {
+    try scrollBoardToTop()
+    try click(center(try usagePill()))
+    try check(waitFor(3) { usagePanel() != nil }, "the limits didn't open")
+    guard let panel = usagePanel(), let row = board().rows.first(where: { $0.frame.minY > panel.maxY + 4 && $0.frame.maxY < listBottom() - 10 }) else {
+        throw Failure(message: "no row below the open limits")
+    }
+    let links = openedLinks().count
+    try click(center(row.frame))
+    try check(waitFor(3) { usagePanel() == nil }, "the limits stayed open")
+    try check(waitFor(3) { openedLinks().count == links + 1 }, "the click didn't open the chat")
+}
+
+test("usage", "a drag that starts on the open limits moves no chat") {
+    try scrollBoardToTop()
+    try click(center(try usagePill()))
+    try check(waitFor(3) { usagePanel() != nil }, "the limits didn't open")
+    guard let panel = usagePanel() else { return }
     let before = savedOrder()
-    try drag(from: center(strip), to: CGPoint(x: strip.midX, y: strip.minY - 150))
+    try drag(from: center(panel), to: CGPoint(x: panel.midX, y: panel.maxY + 120))
     pause(0.5)
     try check(savedOrder() == before, "the order changed")
+    if usagePanel() != nil { try click(center(try usagePill())) }
+    try check(waitFor(3) { usagePanel() == nil }, "the limits stayed open")
 }
 
 // MARK: Run

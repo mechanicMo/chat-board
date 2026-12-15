@@ -31,7 +31,14 @@ private func at(_ share: Double) -> Date { reset.addingTimeInterval(-week * (1 -
         #expect(usage.history[0].percents["Week, Fable"] == 20)
     }
 
-    @Test func noFileOrNoLimitsMeansNoStrip() {
+    @Test func theHeaderUsesOneWord() {
+        #expect(window(1, name: "Week, all models").shortName == "Week")
+        #expect(window(1, name: "Week, Fable").shortName == "Fable")
+        #expect(window(1, name: "5-hour limit").shortName == "5-hour")
+        #expect(window(1, name: "Extra use").shortName == "Extra use")
+    }
+
+    @Test func noFileOrNoLimitsMeansNoReadout() {
         #expect(Usage.read(nil) == nil)
         #expect(Usage.read(Data("{broken".utf8)) == nil)
         #expect(Usage.read(Data(#"{"at":5,"windows":[]}"#.utf8)) == nil)
