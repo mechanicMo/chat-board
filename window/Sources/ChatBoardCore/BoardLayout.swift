@@ -52,7 +52,9 @@ public struct TagSection: Codable, Equatable, Sendable {
 public struct ProjectGroup: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
-    public var chats: [String]
+    // What the card holds, in the person's order: chats, and in a parent card other cards too (Mo, 2026-12-14). Two
+    // levels at most: a card inside a parent holds only chats. Moves keeps that rule.
+    public var items: [Node]
     // Made, renamed or added to by hand. Auto groups dissolve below two chats; manual ones stay until empty.
     public var isManual: Bool
     // The names this group had before the person renamed it. Chats are filed by the project in their title, so a
@@ -63,9 +65,41 @@ public struct ProjectGroup: Codable, Equatable, Sendable {
     public init(id: String, name: String, chats: [String] = [], isManual: Bool = false, formerNames: [String]? = nil) {
         self.id = id
         self.name = name
-        self.chats = chats
+        self.items = chats.map { .chat($0) }
         self.isManual = isManual
         self.formerNames = formerNames
+    }
+
+    public init(id: String, name: String, items: [Node], isManual: Bool = true) {
+        self.init(id: id, name: name, isManual: isManual)
+        self.items = items
+    }
+
+    // The chats directly in this card, not those in cards inside it.
+    public var chats: [String] { items.compactMap { if case .chat(let id) = $0 { id } else { nil } } }
+    public var subgroups: [String] { items.compactMap { if case .group(let id) = $0 { id } else { nil } } }
+
+    private enum CodingKeys: String, CodingKey { case id, name, chats, items, isManual, formerNames }
+
+    // `chats` is always written, the way it was before cards could hold cards; `items` only for a parent card.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        isManual = try values.decode(Bool.self, forKey: .isManual)
+        formerNames = try values.decodeIfPresent([String].self, forKey: .formerNames)
+        items = try values.decodeIfPresent([Node].self, forKey: .items)
+            ?? values.decode([String].self, forKey: .chats).map { .chat($0) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(name, forKey: .name)
+        try values.encode(chats, forKey: .chats)
+        if !subgroups.isEmpty { try values.encode(items, forKey: .items) }
+        try values.encode(isManual, forKey: .isManual)
+        try values.encodeIfPresent(formerNames, forKey: .formerNames)
     }
 }
 
@@ -141,7 +175,7 @@ public struct BoardLayout: Codable, Equatable, Sendable {
         switch container {
         case .top: top
         case .section(let id): sections[id]?.items ?? []
-        case .group(let id): groups[id]?.chats.map { .chat($0) } ?? []
+        case .group(let id): groups[id]?.items ?? []
         case .pinned: pinned
         }
     }
@@ -150,13 +184,29 @@ public struct BoardLayout: Codable, Equatable, Sendable {
     public func isPinned(_ chat: String) -> Bool { pinned.contains(.chat(chat)) }
     public func isPinned(group: String) -> Bool { pinned.contains(.group(group)) }
 
+    // The parent card this card sits in, if any.
+    public func parent(ofGroup id: String) -> String? { groups.values.first { $0.items.contains(.group(id)) }?.id }
+    public func holdsCards(_ id: String) -> Bool { groups[id]?.subgroups.isEmpty == false }
+    // In the pinned band, itself or through its parent card.
+    public func isInPinnedBand(group id: String) -> Bool {
+        isPinned(group: id) || parent(ofGroup: id).map { isPinned(group: $0) } == true
+    }
+    // Every chat in a card, those in the cards inside it included.
+    public func allChats(inGroup id: String) -> [String] {
+        (groups[id]?.items ?? []).flatMap { node -> [String] in
+            switch node {
+            case .chat(let chat): [chat]
+            case .group(let inner): groups[inner]?.chats ?? []
+            case .section: []
+            }
+        }
+    }
+
     public func container(of node: Node) -> Container? {
         if pinned.contains(node) { return .pinned }
         if top.contains(node) { return .top }
         for (id, section) in sections where section.items.contains(node) { return .section(id) }
-        if case .chat(let chat) = node {
-            for (id, group) in groups where group.chats.contains(chat) { return .group(id) }
-        }
+        for (id, group) in groups where group.items.contains(node) { return .group(id) }
         return nil
     }
 
@@ -173,9 +223,7 @@ public struct BoardLayout: Codable, Equatable, Sendable {
         top.removeAll { $0 == node }
         pinned.removeAll { $0 == node }
         for id in sections.keys { sections[id]!.items.removeAll { $0 == node } }
-        if case .chat(let chat) = node {
-            for id in groups.keys { groups[id]!.chats.removeAll { $0 == chat } }
-        }
+        for id in groups.keys { groups[id]!.items.removeAll { $0 == node } }
     }
 
     // Puts a node into a container before `before`, or at `index` (default the end) when `before` isn't there.
@@ -191,9 +239,9 @@ public struct BoardLayout: Codable, Equatable, Sendable {
             guard sections[id] != nil else { return }
             sections[id]!.items.insert(node, at: position(sections[id]!.items))
         case .group(let id):
-            guard groups[id] != nil, case .chat(let chat) = node else { return }
-            let list = groups[id]!.chats.map { Node.chat($0) }
-            groups[id]!.chats.insert(chat, at: position(list))
+            guard groups[id] != nil, node != .group(id) else { return }
+            if case .section = node { return }
+            groups[id]!.items.insert(node, at: position(groups[id]!.items))
         case .pinned:
             if case .section = node { return }
             pinned.insert(node, at: position(pinned))

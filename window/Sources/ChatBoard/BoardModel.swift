@@ -329,7 +329,7 @@ final class BoardModel: ObservableObject {
         notice.text = "\(done): \(result.name)"
     }
 
-    // Every card on the board, wherever it sits.
+    // Every card on the board, wherever it sits, each parent card followed by the cards in it.
     var cards: [Tree.Card] {
         tree.flatMap { top -> [Tree.Entry] in
             switch top {
@@ -337,7 +337,7 @@ final class BoardModel: ObservableObject {
             case .entry(let entry): [entry]
             case .pinned(let entries): entries
             }
-        }.compactMap { if case .group(let card) = $0 { card } else { nil } }
+        }.flatMap(\.cards)
     }
 
     var openCard: Tree.Card? { openGroupId.flatMap { id in cards.first { $0.id == id } } }
@@ -346,6 +346,11 @@ final class BoardModel: ObservableObject {
     var openSectionName: String? {
         guard let id = openGroupId, case .section(let section)? = layout.container(of: .group(id)) else { return nil }
         return layout.sections[section]?.name
+    }
+
+    // The parent card around the open card, for the breadcrumb.
+    var openParent: (id: String, name: String)? {
+        openGroupId.flatMap { layout.parent(ofGroup: $0) }.flatMap { id in layout.groups[id].map { (id, $0.name) } }
     }
 
     // True when a chat outside the open project is asking the person something.
@@ -373,7 +378,6 @@ final class BoardModel: ObservableObject {
 
     // A parent chat and its side chats, folded or open under it (Family).
     func family(_ parent: Chat, children: [Chat]) -> Family.Block { Family.block(parent, children: children, layout: layout) }
-    func families(_ list: [Chat]) -> [Family.Block] { Family.split(list, layout: layout) }
     func toggleFamily(_ parentId: String) {
         let count = Tree.children(of: chats)[chats.first { $0.id == parentId }?.localId ?? ""]?.count ?? 0
         apply(Moves.toggleFamily(layout, parent: parentId, childCount: count), undo: nil)
@@ -455,7 +459,7 @@ final class BoardModel: ObservableObject {
             drag = DragState(node: press.node, point: point, label: label(press.node), target: nil)
         }
         drag?.point = point
-        drag?.target = Drop.target(for: press.node, at: point, slots: Array(slots.values))
+        drag?.target = dropTarget(for: press.node, at: point)
         // Held on the banner or breadcrumb for half a second, the board goes back to all chats and the drag goes on.
         let overHome = openGroupId != nil && hitsInWindow.contains { $0.key.hasPrefix("home") && $0.value.contains(point) }
         if !overHome { homeHover = nil; return }
@@ -470,29 +474,66 @@ final class BoardModel: ObservableObject {
         }
     }
 
+    private func dropTarget(for node: Node, at point: CGPoint) -> DropTarget? {
+        Drop.target(for: node, at: point, slots: Array(slots.values), parents: Set(layout.groups.keys.filter(layout.holdsCards)),
+                    nested: Set(layout.groups.values.flatMap(\.subgroups)))
+    }
+
+    // Puts two cards in a new parent card, with its name ready to type: the cards' own names say nothing about what
+    // they have in common. Dropped on a parent card, a card just joins it.
+    func combineCards(_ id: String, with other: String) {
+        if layout.holdsCards(other) { move(.group(id), to: .group(other), before: nil); return }
+        let before = Set(layout.groups.keys)
+        apply(Moves.combine(layout, dropping: id, onto: other, name: "New group"), undo: "group")
+        if let made = Set(layout.groups.keys).subtracting(before).first { renameGroup(made) }
+    }
+
+    // The cards this card can be combined with from its menu; none when it holds cards itself.
+    func cardPartners(_ id: String) -> [(id: String, name: String)] {
+        guard !layout.holdsCards(id) else { return [] }
+        let mine = layout.parent(ofGroup: id)
+        return cards.filter {
+            $0.id != id && $0.id != mine && layout.parent(ofGroup: $0.id) == nil
+                && layout.isPinned(group: $0.id) == layout.isPinned(group: id)
+        }.map { ($0.id, $0.name) }
+    }
+
     // True when the press was a drag, so the panel doesn't also treat it as a click.
     @discardableResult
     func mouseReleased(at point: CGPoint) -> Bool {
         defer { press = nil; drag = nil; homeHover = nil; lastClickAt = NSEvent.mouseLocation }
         guard let drag else { return false }
-        if let target = Drop.target(for: drag.node, at: point, slots: Array(slots.values)) {
-            apply(Drop.apply(layout, drag.node, target, name: { [chats] other in
-                chats.first { $0.id == other }.flatMap { TitleParse.parse($0.title).project } ?? "New group"
-            }), undo: "move")
+        if let target = dropTarget(for: drag.node, at: point) {
+            if case .group(let id) = drag.node, case .combineCards(let other) = target {
+                combineCards(id, with: other)
+                return true
+            }
+            if case .chat(let id) = drag.node, case .combine(let other) = target {
+                makeGroup(id, with: other)
+                return true
+            }
+            apply(Drop.apply(layout, drag.node, target, name: { _ in "New group" }), undo: "move")
         }
         return true
     }
 
-    // The other loose chats beside this one, which it can be grouped with by hand.
+    // The other chats beside this one, loose or in the same card, which it can be grouped with by hand.
     func groupPartners(_ id: String) -> [Chat] {
         guard let here = layout.container(of: .chat(id)) else { return [] }
-        if case .group = here { return [] }
+        if case .group(let holder) = here, layout.parent(ofGroup: holder) != nil { return [] }
         let ids = layout.items(in: here).compactMap { if case .chat(let other) = $0, other != id { other } else { nil } }
         return ids.compactMap { other in chats.first { $0.id == other } }
     }
 
-    // Groups two loose chats by hand, named after their project when the title has one.
+    // Groups two chats by hand, named after their project when the title has one. Inside a card the project is that
+    // card's own name already, so the new one starts as "New group" with its name ready to type.
     func makeGroup(_ id: String, with other: String) {
+        if case .group? = layout.container(of: .chat(other)) {
+            let before = Set(layout.groups.keys)
+            apply(Moves.makeGroup(layout, dropping: id, onto: other, name: "New group"), undo: "group")
+            if let made = Set(layout.groups.keys).subtracting(before).first { renameGroup(made) }
+            return
+        }
         let title = chats.first { $0.id == other }?.title ?? ""
         let name = TitleParse.parse(title).project ?? "New group"
         apply(Moves.makeGroup(layout, dropping: id, onto: other, name: name), undo: "group")
@@ -529,7 +570,10 @@ final class BoardModel: ObservableObject {
     var moveTargets: (groups: [(id: String, name: String)], sections: [(id: String, name: String)]) {
         let sectionOrder = layout.top.compactMap { if case .section(let id) = $0 { id } else { nil } }
         let sections = sectionOrder.compactMap { id in layout.sections[id].map { (id: id, name: $0.name) } }
-        let groups = cards.map { (id: $0.id, name: $0.name) }
+        let groups = cards.map { card -> (id: String, name: String) in
+            let parent = layout.parent(ofGroup: card.id).flatMap { layout.groups[$0]?.name }
+            return (id: card.id, name: parent.map { "\($0) › \(card.name)" } ?? card.name)
+        }
         return (groups, sections)
     }
 
@@ -537,16 +581,15 @@ final class BoardModel: ObservableObject {
     // board (a card shows its chats unless folded). Collapsed sections show none.
     var visibleChats: [Chat] {
         if isSearching { return shown }
-        if let card = openCard { return families(card.chats).flatMap(Family.rows) }
         let layout = layout
-        return tree.flatMap { top -> [Chat] in
-            func rows(_ entry: Tree.Entry) -> [Chat] {
-                switch entry {
-                case .chat(let chat, let children): return Family.rows(Family.block(chat, children: children, layout: layout))
-                case .group(let card):
-                    return layout.folded.contains(card.id) ? [] : Family.split(card.chats, layout: layout).flatMap(Family.rows)
-                }
+        func rows(_ entry: Tree.Entry) -> [Chat] {
+            switch entry {
+            case .chat(let chat, let children): return Family.rows(Family.block(chat, children: children, layout: layout))
+            case .group(let card): return layout.folded.contains(card.id) ? [] : card.items.flatMap(rows)
             }
+        }
+        if let card = openCard { return card.items.flatMap(rows) }
+        return tree.flatMap { top -> [Chat] in
             switch top {
             case .section(let block): return block.collapsed ? [] : block.entries.flatMap(rows)
             case .entry(let entry): return rows(entry)
@@ -563,12 +606,7 @@ final class BoardModel: ObservableObject {
 
     // A section lights up when any chat in it is unread, with the dot in the most urgent unread chat's color.
     func unreadKind(_ block: Tree.SectionBlock) -> Kind? {
-        let chats = block.entries.flatMap { entry -> [Chat] in
-            switch entry {
-            case .chat(let chat, let children): [chat] + children
-            case .group(let card): card.chats
-            }
-        }
+        let chats = block.entries.flatMap(\.chats)
         let unread = Set(chats.filter { isUnread($0) }.map(\.kind))
         return [Kind.question, .yourMove, .ready, .working].first { unread.contains($0) }
     }
@@ -966,8 +1004,9 @@ final class BoardModel: ObservableObject {
                 continue
             }
             pendingReveal[id] = nil
-            if let open = openGroupId, open != place.cardId { goHome() }
+            if let open = openGroupId, open != place.cardId, open != place.parentCardId { goHome() }
             if let section = place.sectionId, layout.sections[section]?.collapsed == true { toggleSection(section) }
+            if let card = place.parentCardId, !isExpanded(card) { toggleExpanded(card) }
             if let card = place.cardId, !isExpanded(card) { toggleExpanded(card) }
             movedHere[id] = now
             notice.text = "Moved \(chat.title) \(place.phrase)."

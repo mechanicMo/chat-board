@@ -277,6 +277,7 @@ struct GroupCardView<Rows: View>: View {
 struct ProjectHeader: View {
     let card: Tree.Card
     let sectionName: String?
+    let parent: (id: String, name: String)?     // the card this one sits in
     let total: Int
     let questionElsewhere: Bool
     let edit: GroupEdit
@@ -308,6 +309,10 @@ struct ProjectHeader: View {
                 Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
                 if let sectionName {
                     Text(sectionName).foregroundStyle(Color.accentColor).background(reportHit("home:crumb-section"))
+                    Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
+                }
+                if let parent {
+                    Text(parent.name).foregroundStyle(Color.accentColor).lineLimit(1).background(reportHit("open:" + parent.id))
                     Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
                 }
                 Text(card.name).fontWeight(.medium).lineLimit(1)
@@ -371,7 +376,7 @@ struct MoveToMenu: View {
                     }
                 }
             }
-            Button("Out of its project") { board.move(node, to: .top, before: board.items(in: .top).first) }
+            Button({ if case .group = node { "Out of its group" } else { "Out of its project" } }()) { board.move(node, to: .top, before: board.items(in: .top).first) }
                 .disabled(here == .top)
         }
     }
@@ -419,7 +424,7 @@ struct DragOverlay: View {
 
     private var outline: CGRect? {
         switch board.drag?.target {
-        case .into(let id)?: board.slots[.group(id)]?.frame
+        case .into(let id)?, .combineCards(let id)?: board.slots[.group(id)]?.frame
         case .combine(let id)?: board.slots[.chat(id)]?.frame
         default: nil
         }
@@ -454,6 +459,7 @@ struct DragOverlay: View {
             if let drag = board.drag {
                 HStack(spacing: 6) {
                     if case .combine? = drag.target { Image(systemName: "plus.circle.fill") }
+                    if case .combineCards? = drag.target { Image(systemName: "plus.circle.fill") }
                     if case .into? = drag.target { Image(systemName: "arrow.down.circle.fill") }
                     Text(drag.label).lineLimit(1)
                 }

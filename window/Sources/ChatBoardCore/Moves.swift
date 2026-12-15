@@ -15,6 +15,9 @@ public enum Moves {
         var layout = start
         switch (node, destination) {
         case (.section, .top), (.group, .top), (.group, .section), (.group, .pinned), (.chat, _): break
+        // Cards nest one level: a card that holds cards goes in no card, and nothing goes inside a nested card but chats.
+        case (.group(let id), .group(let into)):
+            guard id != into, !start.holdsCards(id), start.parent(ofGroup: into) == nil else { return start }
         default: return start
         }
         switch destination {
@@ -30,7 +33,7 @@ public enum Moves {
             let staysPinned: Bool
             switch destination {
             case .pinned: staysPinned = true
-            case .group(let id): staysPinned = start.isPinned(group: id)
+            case .group(let id): staysPinned = start.isInPinnedBand(group: id)
             default: staysPinned = false
             }
             if !staysPinned { return start }
@@ -88,18 +91,40 @@ public enum Moves {
     }
 
     // Dropping one loose chat onto another: both go into a new group where the target was. Two pinned chats make a
-    // pinned group (Mo, 2026-12-10); a pinned and an unpinned chat never combine.
+    // pinned group (Mo, 2026-12-10); a pinned and an unpinned chat never combine. Inside a card the new one is made
+    // within it (Mo, 2026-12-14), unless that card already sits in another: cards nest one level.
     public static func makeGroup(_ start: BoardLayout, dropping: String, onto: String, name: String) -> BoardLayout {
         guard dropping != onto, let place = start.container(of: .chat(onto)) else { return start }
-        if case .group = place { return start }
-        if (place == .pinned) != start.isPinned(dropping) { return start }
         var layout = start
+        if case .group(let holder) = place {
+            guard start.parent(ofGroup: holder) == nil, start.container(of: .chat(dropping)) == place else { return start }
+            layout.groups[holder]!.isManual = true
+        } else if (place == .pinned) != start.isPinned(dropping) { return start }
         let id = "g-" + UUID().uuidString.lowercased()
         layout.insert(.group(id), into: place, before: .chat(onto))
         layout.remove(.chat(onto))
         layout.remove(.chat(dropping))
         layout.groups[id] = ProjectGroup(id: id, name: name, chats: [onto, dropping], isManual: true)
         layout.manual.formUnion([onto, dropping])
+        return layout
+    }
+
+    // Dropping one card onto another: both go into a new parent card where the target was (Mo, 2026-12-14). Neither may
+    // hold cards already or, for the target, sit in one; pinned and unpinned cards never combine.
+    public static func combine(_ start: BoardLayout, dropping: String, onto: String, name: String) -> BoardLayout {
+        guard dropping != onto, start.groups[dropping] != nil, start.groups[onto] != nil,
+              !start.holdsCards(dropping), !start.holdsCards(onto),
+              let place = start.container(of: .group(onto)) else { return start }
+        if case .group = place { return start }
+        if (place == .pinned) != start.isPinned(group: dropping) { return start }
+        var layout = start
+        let id = "g-" + UUID().uuidString.lowercased()
+        layout.insert(.group(id), into: place, before: .group(onto))
+        layout.remove(.group(onto))
+        layout.remove(.group(dropping))
+        layout.groups[id] = ProjectGroup(id: id, name: name, items: [.group(onto), .group(dropping)])
+        layout.groups[onto]!.isManual = true
+        layout.groups[dropping]!.isManual = true
         return layout
     }
 
@@ -116,15 +141,15 @@ public enum Moves {
         return layout
     }
 
-    // Breaks a group up where it stands. Its chats count as placed by hand, so they don't regroup on their own.
+    // Breaks a group up where it stands. Cards inside a parent card stay whole. Its chats count as placed by hand, so they don't regroup on their own.
     public static func ungroup(_ start: BoardLayout, _ group: String) -> BoardLayout {
-        guard let chats = start.groups[group]?.chats, let place = start.container(of: .group(group)) else { return start }
+        guard let old = start.groups[group], let place = start.container(of: .group(group)) else { return start }
         var layout = start
-        for chat in chats { layout.insert(.chat(chat), into: place, before: .group(group)) }
+        for node in old.items { layout.insert(node, into: place, before: .group(group)) }
         layout.remove(.group(group))
         layout.groups[group] = nil
         layout.folded.remove(group)
-        layout.manual.formUnion(chats)
+        layout.manual.formUnion(old.chats)
         return layout
     }
 

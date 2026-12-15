@@ -131,7 +131,10 @@ public enum AutoFile {
         let ordered = shown.sorted { a, b in
             let inA = section.map { layout.container(of: .group(a.id)) == .section($0) } ?? false
             let inB = section.map { layout.container(of: .group(b.id)) == .section($0) } ?? false
-            return inA && !inB || (inA == inB && a.id < b.id)
+            if inA != inB { return inA }
+            // A parent card named like the project yields to a card that holds its chats.
+            let parentA = layout.holdsCards(a.id), parentB = layout.holdsCards(b.id)
+            return parentA != parentB ? parentB : a.id < b.id
         }
         let key = project.map(TitleParse.key)
         if let key {
@@ -177,12 +180,13 @@ public enum AutoFile {
 
     // Auto groups with fewer than two open chats break up in place; groups made by hand go once none are open.
     static func dissolveGroups(_ layout: inout BoardLayout, present: Set<String>) {
-        for group in layout.groups.values {
-            let open = group.chats.filter(present.contains).count
+        // Cards inside a parent go first, so a parent is judged by what is left in it.
+        for group in layout.groups.values.sorted(by: { !layout.holdsCards($0.id) && layout.holdsCards($1.id) }) {
+            let open = layout.allChats(inGroup: group.id).filter(present.contains).count
             if group.isManual ? open > 0 : open >= 2 { continue }
             let where_ = layout.container(of: .group(group.id))
             if let where_, !group.isManual {
-                for chat in group.chats { layout.insert(.chat(chat), into: where_, before: .group(group.id)) }
+                for node in group.items { layout.insert(node, into: where_, before: .group(group.id)) }
             }
             layout.remove(.group(group.id))
             layout.groups[group.id] = nil

@@ -724,6 +724,13 @@ struct BoardView: View {
                         Button(expanded ? "Fold here" : "Expand here") { board.toggleExpanded(card.id) }
                         Button("Rename group") { board.renameGroup(card.id) }
                         Button("Ungroup") { board.ungroup(card.id) }
+                        if !board.cardPartners(card.id).isEmpty {
+                            Menu("Combine with") {
+                                ForEach(board.cardPartners(card.id), id: \.id) { other in
+                                    Button(other.name) { board.combineCards(card.id, with: other.id) }
+                                }
+                            }
+                        }
                         if board.isPinned(group: card.id) {
                             Button("Unpin") { board.unpin(group: card.id) }
                         } else {
@@ -892,12 +899,22 @@ struct BoardView: View {
     @ViewBuilder
     private func cardRows(_ card: Tree.Card) -> some View {
         VStack(spacing: 2) {
-            ForEach(board.families(card.chats), id: \.parent.id) { family in
-                if family.children.isEmpty {
-                    draggable(row(family.parent, title: taskTitle(family.parent), card: card.id), .chat(family.parent.id),
-                              in: .group(card.id))
-                } else {
-                    draggable(familyCard(family, short: true, card: card.id), .chat(family.parent.id), in: .group(card.id))
+            ForEach(card.items, id: \.key) { item in
+                switch item {
+                case .chat(let chat, let children):
+                    // A parent card's name may not be the chat's project, and then the title keeps it.
+                    let project = TitleParse.parse(chat.title).project.map(TitleParse.key)
+                    let short = !card.items.contains { !$0.cards.isEmpty } || project == TitleParse.key(card.name)
+                    if children.isEmpty {
+                        draggable(row(chat, title: short ? taskTitle(chat) : untaggedTitle(chat), card: card.id), .chat(chat.id),
+                                  in: .group(card.id))
+                    } else {
+                        draggable(familyCard(board.family(chat, children: children), short: short, card: card.id), .chat(chat.id),
+                                  in: .group(card.id))
+                    }
+                case .group:
+                    // Type-erased because a card's view holds another card's view.
+                    AnyView(entryView(item, in: .group(card.id))).padding(.horizontal, 4)
                 }
             }
         }
@@ -991,7 +1008,7 @@ struct BoardView: View {
         VStack(alignment: .leading, spacing: 6) {
             // Pinned: everything above the scrolling list stays put while it scrolls.
             if let card {
-                ProjectHeader(card: card, sectionName: board.openSectionName, total: board.chats.count,
+                ProjectHeader(card: card, sectionName: board.openSectionName, parent: board.openParent, total: board.chats.count,
                               questionElsewhere: board.questionElsewhere, edit: groupEdit(card.id), history: board.history)
                     .contextMenu { Button("Rename group") { board.renameGroup(card.id) } }
             } else {
@@ -1129,6 +1146,8 @@ final class ClickThroughPanel: NSPanel {
         if event.type == .leftMouseUp, onRelease?(topLeft(event)) == true {
             pressedAt = nil
             super.sendEvent(event)
+            // A drop that made a group opens its name for typing, and that needs the keyboard here.
+            if keepsKeyboard() { return }
             returnFocusToClaude(from: self)
             return
         }

@@ -151,6 +151,8 @@ func savedLayout() -> (order: [String], containers: [String: String]) {
             if let chat = (node["chat"] as? [String: Any])?["_0"] as? String {
                 order.append(chat); containers[chat] = container
             } else if let id = (node["group"] as? [String: Any])?["_0"] as? String {
+                // A parent card saves everything it holds under "items"; any other card only its "chats".
+                if let items = groups[id]?["items"] as? [[String: Any]] { walk(items, in: "group:" + id); continue }
                 for chat in groups[id]?["chats"] as? [String] ?? [] { order.append(chat); containers[chat] = "group:" + id }
             } else if let id = (node["section"] as? [String: Any])?["_0"] as? String {
                 walk(sections[id]?["items"] as? [[String: Any]] ?? [], in: "section:" + id)
@@ -1083,6 +1085,10 @@ func groupName(_ id: String) -> String {
     ((json(shareDir + "/layout.json")?["groups"] as? [String: [String: Any]])?[id]?["name"] as? String) ?? ""
 }
 
+// The middle of what a drop on this chat is measured against. A chat with side chats is one card with them, and the
+// middle of its own row sits right on the line between joining it and going above it.
+func dropCenter(_ row: Row) -> CGPoint { center(board().hits["family:" + row.id] ?? row.frame) }
+
 // Chats loose on the board (not in a card), top to bottom.
 func looseOnBoard() -> [Row] {
     let containers = savedLayout().containers
@@ -1200,7 +1206,7 @@ test("groups", "dropping a loose chat on another loose chat makes a new group of
     }
     let loose = looseOnBoard()
     let pair = [loose[0], loose[1]]
-    try drag(from: center(pair[1].frame), to: center(pair[0].frame))
+    try drag(from: center(pair[1].frame), to: dropCenter(pair[0]))
     try check(waitFor(3) {
         let now = savedLayout().containers
         return (now[pair[0].id] ?? "").hasPrefix("group:") && now[pair[0].id] == now[pair[1].id]
@@ -1328,6 +1334,179 @@ test("undo", "renaming a group in place") {
     }
 }
 
+// Cards inside a card (Mo, 2026-12-14). These run in order: the first makes the parent, the last breaks it up again.
+
+// The cards inside a card, as saved.
+func cardsIn(_ id: String) -> [String] {
+    let group = (json(shareDir + "/layout.json")?["groups"] as? [String: [String: Any]])?[id]
+    return (group?["items"] as? [[String: Any]] ?? []).compactMap { ($0["group"] as? [String: Any])?["_0"] as? String }
+}
+func parentCard() -> String? {
+    ((json(shareDir + "/layout.json")?["groups"] as? [String: Any])?.keys).flatMap { $0.first { !cardsIn($0).isEmpty } }
+}
+// Cards on screen, top to bottom.
+func cardHits() -> [(id: String, frame: CGRect)] {
+    board().hits.filter { $0.key.hasPrefix("group:") && !$0.value.isNull }
+        .map { (id: String($0.key.dropFirst(6)), frame: $0.value) }.sorted { $0.frame.minY < $1.frame.minY }
+}
+// A card's name line, scrolled into view. Not the whole card: an open one can be taller than the screen.
+func cardFrame(_ id: String) throws -> CGRect {
+    try scrollBoardToTop()
+    return try scrollIntoView("the card \(groupName(id))") {
+        board().hits["group:" + id].map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: 28) }
+    }
+}
+func setFolded(_ id: String, _ folded: Bool) throws {
+    guard savedFolded().contains(id) != folded else { return }
+    try click(onName(try cardFrame(id)))
+    try check(waitFor(3) { savedFolded().contains(id) == folded }, "\(groupName(id)) didn't fold or open")
+    pause(0.3)
+}
+
+test("nested", "dropping a card on the middle of another makes a parent card, and its name is ready to type") {
+    // The later tests need a third card, and the made-up chats come with two: two loose chats make one.
+    if cardHits().count < 3 {
+        _ = try scrollIntoView("two loose chats") {
+            let loose = looseOnBoard()
+            return loose.count >= 2 ? loose[0].frame.union(loose[1].frame) : nil
+        }
+        let loose = looseOnBoard()
+        try drag(from: center(loose[1].frame), to: dropCenter(loose[0]))
+        try check(waitFor(3) { cardHits().count >= 3 }, "two loose chats didn't make a third card")
+        try scrollBoardToTop()
+    }
+    let ids = cardHits().map(\.id)
+    guard ids.count >= 3 else { throw Failure(message: "need three cards on the board, there are \(ids.count)") }
+    let onto = ids[0], moved = ids[1]
+    try setFolded(onto, true); try setFolded(moved, true)
+    let chats = Set(savedOrder())
+    guard let from = board().hits["group:" + moved], let to = board().hits["group:" + onto] else { throw Failure(message: "a card left the board") }
+    try drag(from: onName(from), to: center(to))
+    try check(waitFor(3) { parentCard().map(cardsIn) == [onto, moved] }, "no parent card holds the two cards")
+    let parent = parentCard()!
+    try check(waitFor(3) { board().hit("editing:group:" + parent) != nil && board().typingInField }, "the new card's name isn't ready to type")
+    try type("pair"); try press(.returnKey)
+    try check(waitFor(3) { groupName(parent).contains("pair") }, "the new card is called \(groupName(parent))")
+    try check(Set(savedOrder()) == chats, "a chat got lost")
+    try assertTypingGoesToStandIn("after naming the parent card")
+}
+
+test("nested", "the parent card outlives the board's next refreshes and a restart") {
+    guard let parent = parentCard() else { throw Failure(message: "no parent card") }
+    let inside = cardsIn(parent)
+    pause(7)
+    try check(cardsIn(parent) == inside, "the parent card changed on its own")
+    quit(boardId)
+    try startBoard()
+    try check(waitFor(5) { board().hits["group:" + parent] != nil && cardsIn(parent) == inside }, "the parent card didn't come back")
+}
+
+test("nested", "a card inside the parent folds by itself, and folding the parent hides everything in it") {
+    guard let parent = parentCard(), let inner = cardsIn(parent).first else { throw Failure(message: "no parent card") }
+    try setFolded(inner, false)
+    let chats = savedLayout().containers.filter { $0.value == "group:" + inner }.keys
+    try check(waitFor(3) { board().rows.contains { chats.contains($0.id) } }, "the opened card shows none of its chats")
+    try check(!savedFolded().contains(parent), "opening the inner card folded its parent")
+    try setFolded(parent, true)
+    try check(waitFor(3) { board().hits["group:" + inner] == nil && !board().rows.contains { chats.contains($0.id) } },
+              "the folded parent still shows what it holds")
+    try setFolded(parent, false); try setFolded(inner, true)
+}
+
+test("nested", "a card inside the parent opens its own page, and the path leads back to the parent") {
+    guard let parent = parentCard(), let inner = cardsIn(parent).first else { throw Failure(message: "no parent card") }
+    _ = try cardFrame(inner)
+    guard let arrow = board().hits["open:" + inner] else { throw Failure(message: "no right arrow on the inner card") }
+    try click(center(arrow))
+    try check(waitFor(3) { board().openGroup == inner }, "the arrow didn't open the inner card's page")
+    guard let crumb = board().hits["open:" + parent] else { throw Failure(message: "the path doesn't name the parent") }
+    try click(center(crumb))
+    try check(waitFor(3) { board().openGroup == parent }, "the path didn't lead to the parent's page")
+}
+
+test("nested", "a parent card dropped on another card never goes inside it") {
+    guard let parent = parentCard() else { throw Failure(message: "no parent card") }
+    let inside = cardsIn(parent)
+    try setFolded(parent, true)
+    guard let other = cardHits().first(where: { $0.id != parent }) else { throw Failure(message: "need a card outside the parent") }
+    try setFolded(other.id, true)
+    guard let from = board().hits["group:" + parent], let to = board().hits["group:" + other.id] else { throw Failure(message: "a card left the board") }
+    try drag(from: onName(from), to: center(to))
+    pause(0.5)
+    try check(cardsIn(other.id).isEmpty && cardsIn(parent) == inside, "the parent went inside another card")
+    try setFolded(parent, false)
+}
+
+test("nested", "a card dragged into the parent joins it, and dragged to a blank spot leaves it") {
+    guard let parent = parentCard(), let inner = cardsIn(parent).first,
+          let other = cardHits().map(\.id).first(where: { $0 != parent && !cardsIn(parent).contains($0) }) else {
+        throw Failure(message: "need a parent and a card outside it")
+    }
+    for id in cardsIn(parent) + [other] { try setFolded(id, true) }
+    try scrollBoardToTop()
+    guard let from = board().hits["group:" + other], let to = board().hits["group:" + inner] else { throw Failure(message: "a card left the board") }
+    try drag(from: onName(from), to: CGPoint(x: to.midX, y: to.minY + to.height * 0.75))
+    try check(waitFor(3) { cardsIn(parent).contains(other) }, "the card didn't join the parent")
+    let joined = try cardFrame(other)
+    try drag(from: onName(joined), to: emptySpot())
+    try check(waitFor(3) { !cardsIn(parent).contains(other) }, "the card didn't leave the parent")
+}
+
+test("nested", "dropping a chat on another in the same card makes a card inside it, and Ungroup undoes it") {
+    guard let parent = parentCard() else { throw Failure(message: "no parent card") }
+    // A card outside the parent with two chats or more showing.
+    let containers = savedLayout().containers
+    guard let holder = cardHits().map(\.id).first(where: { id in
+        id != parent && !cardsIn(parent).contains(id) && containers.values.filter { $0 == "group:" + id }.count >= 2
+    }) else { throw Failure(message: "need a card of two chats outside the parent") }
+    try setFolded(holder, false)
+    func inHolder() -> [Row] { board().rows.filter { $0.depth == 0 && containers[$0.id] == "group:" + holder } }
+    _ = try scrollIntoView("two chats of the card") {
+        let rows = inHolder()
+        return rows.count >= 2 ? rows[0].frame.union(rows[1].frame) : nil
+    }
+    let rows = inHolder()
+    try drag(from: center(rows[1].frame), to: dropCenter(rows[0]))
+    try check(waitFor(3) { cardsIn(holder).count == 1 }, "no card was made inside the card")
+    let inner = cardsIn(holder)[0]
+    try check(waitFor(3) { board().hit("editing:group:" + inner) != nil && board().typingInField }, "the inner card's name isn't ready to type")
+    try press(.escape)
+    let now = savedLayout().containers
+    try check(now[rows[0].id] == "group:" + inner && now[rows[1].id] == "group:" + inner, "the two chats aren't in the inner card")
+    try rightClick(onName(try cardFrame(inner)))
+    try pressMenuItem("Ungroup")
+    try check(waitFor(3) { cardsIn(holder).isEmpty && savedLayout().containers[rows[0].id] == "group:" + holder }, "the chats didn't go back to the card")
+}
+
+test("nested", "Ungroup on the parent puts its cards back on the board, whole") {
+    guard let parent = parentCard() else { throw Failure(message: "no parent card") }
+    let inside = cardsIn(parent), containers = savedLayout().containers
+    try rightClick(onName(try cardFrame(parent)))
+    try pressMenuItem("Ungroup")
+    try check(waitFor(3) { parentCard() == nil }, "the parent card is still there")
+    try check(inside.allSatisfy { board().hits["group:" + $0] != nil }, "a card inside it left the board")
+    for (chat, place) in containers where inside.contains(String(place.dropFirst(6))) {
+        try check(savedLayout().containers[chat] == place, "a chat left its card")
+    }
+}
+
+test("nested", "undo takes a new parent card apart, and redo makes it again") {
+    try scrollBoardToTop()
+    let ids = cardHits().map(\.id)
+    guard ids.count >= 2 else { throw Failure(message: "need two cards on the board") }
+    try setFolded(ids[0], true); try setFolded(ids[1], true)
+    try scrollBoardToTop()
+    try undoRoundTrip("combine cards") {
+        guard let from = board().hits["group:" + ids[1]], let to = board().hits["group:" + ids[0]] else { throw Failure(message: "a card left the board") }
+        try drag(from: onName(from), to: center(to))
+        try check(waitFor(3) { parentCard().map(cardsIn) == [ids[0], ids[1]] }, "no parent card holds the two cards")
+        try press(.escape)
+    }
+    try check(parentCard() == nil, "the parent card is still there after undo")
+    // Open again, so the tests after these get back a list longer than the panel.
+    for id in ids { try setFolded(id, false) }
+}
+
 test("config", "an unreadable config.json hides every chat and says so, and fixing it brings them back") {
     let path = shareDir + "/config.json"
     try "{ not json".write(toFile: path, atomically: true, encoding: .utf8)
@@ -1448,14 +1627,24 @@ func usageStrip() throws -> CGRect {
 
 test("usage", "a click on the usage strip opens every limit and a second one folds it, opening no chat") {
     let folded = try usageStrip()
+    // Rows scrolled out of sight lie under the strip and still report their place. Nudge the list until one is
+    // behind the strip's middle, and not a gap or a card's name, so the clicks below prove the strip is on top.
+    func rowBehind() -> Bool { board().rows.contains { $0.frame.contains(center(folded)) } }
+    try scrollBoardToTop()
+    let middle = CGPoint(x: board().panel.midX, y: board().panel.midY)
+    for _ in 0..<20 where !rowBehind() {
+        try guardPointer(middle)
+        mouse(.mouseMoved, middle)
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: -15, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        pause(0.25)
+    }
+    try check(rowBehind(), "no hidden row lies under the strip, so this proves nothing")
     let links = openedLinks().count
     try click(center(folded))
     try check(waitFor(3) { (board().hits["usage:toggle"]?.height ?? 0) > folded.height * 2 },
               "the strip is still \(board().hits["usage:toggle"]?.height ?? 0) points high, \(folded.height) when folded")
     try click(center(board().hits["usage:toggle"] ?? folded))
     try check(waitFor(3) { abs((board().hits["usage:toggle"]?.height ?? 0) - folded.height) < 2 }, "the strip didn't fold again")
-    // Rows scrolled out of sight lie under the strip and still report their place.
-    try check(board().rows.contains { $0.frame.contains(center(folded)) }, "no hidden row lies under the strip, so this proves nothing")
     try check(openedLinks().count == links, "a click on the strip opened a chat")
     try assertTypingGoesToStandIn("after clicking the usage strip")
 }

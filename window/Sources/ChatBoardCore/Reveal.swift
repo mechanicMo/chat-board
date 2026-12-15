@@ -8,6 +8,7 @@ public struct Place: Equatable, Sendable {
     public var sectionName: String? = nil
     public var cardId: String? = nil
     public var cardName: String? = nil
+    public var parentCardId: String? = nil   // the card around that card, when it sits in one
     public var pinned = false
     public var isChild = false     // still drawn under a parent chat (a detach hasn't landed yet)
 
@@ -40,13 +41,11 @@ extension Tree {
                     if chat.id == id { return base }
                     if children.contains(where: { $0.id == id }) { var place = base; place.isChild = true; return place }
                 case .group(let card):
-                    if let hit = card.chats.first(where: { $0.id == id }) {
-                        var place = base
-                        place.cardId = card.id
-                        place.cardName = card.name
-                        place.isChild = hit.depth > 0
-                        return place
-                    }
+                    var inside = base
+                    inside.parentCardId = base.cardId
+                    inside.cardId = card.id
+                    inside.cardName = card.name
+                    if let place = find(card.items, inside) { return place }
                 }
             }
             return nil

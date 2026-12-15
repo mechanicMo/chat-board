@@ -6,6 +6,20 @@ public enum Tree {
     public enum Entry: Equatable, Sendable {
         case chat(Chat, children: [Chat])
         case group(Card)
+
+        // Every chat in it, side sessions and nested cards included.
+        public var chats: [Chat] {
+            switch self {
+            case .chat(let chat, let children): [chat] + children
+            case .group(let card): card.chats
+            }
+        }
+
+        // The card itself and the cards inside it; none for a chat.
+        public var cards: [Card] {
+            guard case .group(let card) = self else { return [] }
+            return [card] + card.items.flatMap(\.cards)
+        }
     }
 
     public enum TopEntry: Equatable, Sendable {
@@ -17,14 +31,16 @@ public enum Tree {
     public struct Card: Equatable, Sendable {
         public let id: String
         public let name: String
-        public let chats: [Chat]       // in the group's order, each side session right after its parent at depth 1
+        public let chats: [Chat]       // every chat in it, in order, each side session right after its parent at depth 1
+        public let items: [Entry]      // what it draws inside: its chats and, in a parent card, the cards it holds
         public let counts: [Kind: Int]
         public let lead: Chat?         // the chat that needs the person most; nil when everything is still working
 
-        public init(id: String, name: String, chats: [Chat], counts: [Kind: Int], lead: Chat?) {
+        public init(id: String, name: String, chats: [Chat], items: [Entry], counts: [Kind: Int], lead: Chat?) {
             self.id = id
             self.name = name
             self.chats = chats
+            self.items = items
             self.counts = counts
             self.lead = lead
         }
@@ -74,17 +90,25 @@ public enum Tree {
         return map
     }
 
-    public static func card(_ group: ProjectGroup, chats: [String: Chat], children: [String: [Chat]]) -> Card? {
-        var list: [Chat] = []
-        for id in group.chats {
-            guard var chat = chats[id] else { continue }
-            chat.depth = 0
-            list.append(chat)
-            list += children[chat.localId] ?? []
+    public static func card(_ group: ProjectGroup, in layout: BoardLayout = BoardLayout(), chats: [String: Chat], children: [String: [Chat]],
+                            nested: Bool = false) -> Card? {
+        let items = group.items.compactMap { node -> Entry? in
+            switch node {
+            case .chat(let id):
+                guard var chat = chats[id] else { return nil }
+                chat.depth = 0
+                return .chat(chat, children: children[chat.localId] ?? [])
+            case .group(let id):
+                guard !nested, let inner = layout.groups[id] else { return nil }
+                return card(inner, in: layout, chats: chats, children: children, nested: true).map(Entry.group)
+            case .section:
+                return nil
+            }
         }
+        let list = items.flatMap(\.chats)
         guard !list.isEmpty else { return nil }
         let lead = [Kind.question, .yourMove, .ready].lazy.compactMap { kind in list.first { $0.kind == kind } }.first
-        return Card(id: group.id, name: group.name, chats: list, counts: counts(list), lead: lead)
+        return Card(id: group.id, name: group.name, chats: list, items: items, counts: counts(list), lead: lead)
     }
 
     public static func build(_ layout: BoardLayout, chats: [Chat]) -> [TopEntry] {
@@ -99,7 +123,7 @@ public enum Tree {
                 chat.depth = 0
                 return .chat(chat, children: kids[chat.localId] ?? [])
             case .group(let id):
-                return layout.groups[id].flatMap { card($0, chats: roots, children: kids) }.map(Entry.group)
+                return layout.groups[id].flatMap { card($0, in: layout, chats: roots, children: kids) }.map(Entry.group)
             case .section:
                 return nil
             }
@@ -111,12 +135,7 @@ public enum Tree {
                 guard let section = layout.sections[id] else { return nil }
                 let entries = section.items.compactMap(entry)
                 guard !entries.isEmpty else { return nil }
-                let all = entries.flatMap { entry -> [Chat] in
-                    switch entry {
-                    case .chat(let chat, let children): [chat] + children
-                    case .group(let card): card.chats
-                    }
-                }
+                let all = entries.flatMap(\.chats)
                 return .section(SectionBlock(id: id, name: section.name, collapsed: section.collapsed,
                                              entries: entries, counts: counts(all)))
             }

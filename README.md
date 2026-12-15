@@ -41,11 +41,13 @@ You can move anything by dragging it:
 
 - Drop a chat on the middle of a card to add it to that project.
 - Drop a chat on the middle of another chat to make a new group of the two.
+- Drop a chat on the middle of another chat in the same card to make a smaller card inside it, then type its name.
+- Drop a card on the middle of another card to put both in a new parent card, then type its name. Drop more cards on a parent to add them. Cards nest one level: a parent can't go inside another card.
 - Drop it on the edge of anything to put it in between. A blue line shows where it will land.
 - Drag sections and cards the same way.
 - On a project page, hold a dragged chat on the banner for half a second. The board goes back to all chats, and you can drop it anywhere.
 
-Right-click has the same moves: Move to, New group with, Rename group and Ungroup. The pencil beside a card's name renames it too. Only the card's name changes: its chats keep their titles, and new chats of the same project still join it. Anything you move by hand stays where you put it, and the board never files it again.
+Right-click has the same moves: Move to, New group with, Combine with, Rename group and Ungroup. The pencil beside a card's name renames it too. Only the card's name changes: its chats keep their titles, and new chats of the same project still join it. Anything you move by hand stays where you put it, and the board never files it again.
 
 ## How it works
 
