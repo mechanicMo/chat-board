@@ -52,6 +52,11 @@ buttons = {0: [{"action": None, "label": "Replace it"}, {"action": None, "label"
 # An orange chat whose only open item is a go-ahead names the step, and the board draws one button for it.
 go_aheads = {"[client] bakery site - new menu page": "merge and put it live"}
 
+# What each waiting chat says comes next, joined into its folded card's summary.
+next_steps = {"[client] bakery site - new menu page": "OK putting the menu page live",
+              "[side] recipe app - import from a link": "pick the first two sites to support",
+              "[biz] blog - draft the launch post": "choose an opening for the post"}
+
 pull_requests = {"[client] bakery site - new menu page": (12, "OPEN"),
                  "[client] yoga studio - class schedule bug": (9, "MERGED")}
 
@@ -87,6 +92,8 @@ for i, (title, kind, line, ago, unread, parent, focused) in enumerate(chats):
         row["verdict"] = {"at": finished, "isDone": True, "left": line}
     elif kind == "your_move":
         row["verdict"] = {"at": finished, "isDone": False, "left": line.removeprefix("Left: ")}
+        if title in next_steps:
+            row["verdict"]["nextStep"] = next_steps[title]
         if title in go_aheads:
             row["verdict"]["goAhead"] = go_aheads[title]
     json.dump(record, open(os.path.join(records, local + ".json"), "w"))

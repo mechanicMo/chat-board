@@ -598,16 +598,18 @@ test('a go-ahead the chat names reaches the shared file, and a done chat drops i
 
   await $.session.start({ cwd: '/Users/alex/projects' } as any)
   await $.turn.start(message as any)
-  await $.tool.call({ tool: 'mcp__chat-hud__chat_status', is_done: false, left: 'Mo to OK the merge.', purpose: 'p', go_ahead: '  merge   the branch ' } as any)
+  await $.tool.call({ tool: 'mcp__chat-hud__chat_status', is_done: false, left: 'Mo to OK the merge.', purpose: 'p', go_ahead: '  merge   the branch ', next_step: ' OK the  merge ' } as any)
   await $.turn.complete(finish as any)
   await clock.settle()
   expect(shared().verdict.goAhead).toBe('merge the branch')
+  expect(shared().verdict.nextStep).toBe('OK the merge')
 
   await $.turn.start(message as any)
-  await $.tool.call({ tool: 'mcp__chat-hud__chat_status', is_done: true, left: 'Merged.', purpose: 'p', go_ahead: 'merge the branch' } as any)
+  await $.tool.call({ tool: 'mcp__chat-hud__chat_status', is_done: true, left: 'Merged.', purpose: 'p', go_ahead: 'merge the branch', next_step: 'OK the merge' } as any)
   await $.turn.complete(finish as any)
   await clock.settle()
   expect(shared().verdict.goAhead).toBeUndefined()
+  expect(shared().verdict.nextStep).toBeUndefined()
 
   await $.turn.start(message as any)
   await $.tool.call({ tool: 'mcp__chat-hud__chat_status', is_done: false, left: 'You review it.', purpose: 'p' } as any)
@@ -666,6 +668,11 @@ test('a question written at the end of a reply counts as a question, and a plain
   expect(questionIn('Here is the plan.\n\nWant me to send it to Sam today?')).toBe('Want me to send it to Sam today?')
   expect(questionIn('Why did it fail? Because of X.\n\nIt is fixed now.')).toBe(null)
   expect(questionIn('Done. **Should I push it?**')).toBe('Should I push it?')
+  // A period inside a word is not the end of a sentence (Mo, 2026-12-14: the board showed only "com and push it?").
+  expect(questionIn('Both fixes are ready. Want me to put it on example.com and push it?')).toBe('Want me to put it on example.com and push it?')
+  expect(questionIn('Ship v1.2 now?')).toBe('Ship v1.2 now?')
+  expect(questionIn('Use a small model, e.g. the cheap one?')).toBe('Use a small model, e.g. the cheap one?')
+  expect(questionIn('It said "all done." Should I close it?')).toBe('Should I close it?')
 
   const clock = mock.clock(on, { now: 1000 })
   engine(on, answered)

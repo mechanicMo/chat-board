@@ -183,11 +183,12 @@ struct RenamePencil: View {
 
 // A project card. A click anywhere on it folds or opens it in place (the up/down arrow left of the name shows which),
 // showing its chats inside the card like a section; only the right arrow opens the project's own page (Mo, 2026-11-14).
-// Folded, it shows the chat that needs the person most.
+// Folded, it sums up all its chats: what each one waiting on the person needs, then counts (GroupSummary.swift).
 struct GroupCardView<Rows: View>: View {
     let card: Tree.Card
     let isUnread: Bool
     let holdsCurrent: Bool   // folded with the current chat inside: a blue edge, since its highlighted row is hidden
+    var summary: [GroupSummary.Part] = []
     // The card's priority: 1 is the normal size, 0.85 low, 1.3 high.
     var scale: Double = 1
     var expanded: Bool = false
@@ -208,6 +209,14 @@ struct GroupCardView<Rows: View>: View {
             .frame(width: 22 * scale, height: 20 * scale)
             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(isHovered ? 0.07 : 0)))
             .contentShape(Rectangle())
+    }
+
+    // One paragraph: what's new is bright, what was already seen is dim, like the rows.
+    private var summaryText: Text {
+        summary.enumerated().reduce(Text("")) { text, item in
+            text + Text((item.offset == 0 ? "" : " ") + item.element.text)
+                .foregroundStyle(Color.primary.opacity(item.element.isUnread ? 0.9 : 0.5))
+        }
     }
 
     var body: some View {
@@ -243,18 +252,9 @@ struct GroupCardView<Rows: View>: View {
             if expanded {
                 // Rows sit a little wider than the header so their status stripes line up under the card's edge.
                 VStack(spacing: 2) { rows() }.padding(.horizontal, -4)
-            } else if let lead = card.lead {
-                HStack(alignment: .top, spacing: 6) {
-                    Circle().fill(lead.kind.color.opacity(isUnread ? 1 : 0.4)).frame(width: 7 * scale, height: 7 * scale).padding(.top, 5 * scale)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(taskTitle(lead)).font(.system(size: 14 * scale))
-                            .foregroundStyle(Color.primary.opacity(isUnread ? 1 : 0.62)).lineLimit(1)
-                        if !lead.line.isEmpty {
-                            Text(lead.line).font(.system(size: 13 * scale))
-                                .foregroundStyle(Color.primary.opacity(isUnread ? 0.75 : 0.42)).lineLimit(1)
-                        }
-                    }
-                }
+            } else if !summary.isEmpty {
+                summaryText.font(.system(size: 13 * scale)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 10)

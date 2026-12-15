@@ -28,6 +28,7 @@ public struct Chat: Identifiable, Equatable, Sendable {
     public var isVoice = false               // a regular chat held by voice
     public var isStarred = false             // starred in Claude
     public var claudeProject: String? = nil  // the Claude project a regular chat is filed in, which the board groups it by
+    public var nextStep = ""                 // the chat's few words for what it waits on, for its folded card (see GroupSummary.swift)
     public var summary = ""                  // Claude's own summary of a regular chat, for the hover and search
 
     public init(id: String, localId: String, title: String, kind: Kind, line: String, activeAt: Double,
@@ -105,6 +106,7 @@ public func chat(record: [String: Any], row: [String: Any]?, privateFolders: [St
            isPhone: record["isPhone"] as? Bool == true)
     made.waitingSince = waitingSince(kind: kind, record: record, row: row, finishedAt: finishedAt)
     made.pullRequest = pullRequest(record)
+    made.nextStep = nextStep(row, now: now)
     return made
 }
 

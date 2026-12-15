@@ -28,7 +28,7 @@ A few things help when the board isn't in front of you, or when a chat has been 
 The board sorts chats by their titles. I name every chat `[tag] project - task`, like `[client] bakery site - fix the menu page`, and the board reads that:
 
 - The tag becomes a section. Click a section's header to fold it away.
-- When two or more chats share a project, they become a card. The card has a bar split by status, and it shows the one task that needs you most.
+- When two or more chats share a project, they become a card. The card has a bar split by status, and while it's folded it sums up every chat in it: the next step each waiting chat named, new ones first and bright, then how many are ready to close and how many are working.
 - Click a card to open the project. The board shows only that project's chats, under Needs you, Ready to close and Working. A blue banner says how many chats are showing, and a blue frame goes around the board so you never mistake it for the full list. The banner, or the path under it, takes you back.
 - A chat without a tag sits on its own, outside the sections.
 

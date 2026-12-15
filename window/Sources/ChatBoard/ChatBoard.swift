@@ -712,6 +712,7 @@ struct BoardView: View {
             let expanded = board.isExpanded(card.id)
             draggable(
                 GroupCardView(card: card, isUnread: board.isUnread(card), holdsCurrent: !expanded && board.holdsCurrent(card),
+                              summary: GroupSummary.parts(card.chats) { board.isUnread($0) },
                               scale: board.priority(of: .group(card.id)).scale, expanded: expanded,
                               isPinned: board.isPinned(group: card.id),
                               edit: groupEdit(card.id)) {

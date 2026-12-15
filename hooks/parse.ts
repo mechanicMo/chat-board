@@ -116,7 +116,9 @@ export const questionIn = (answer: string): string | null => {
   const lines = answer.replace(/```[\s\S]*?```/g, ' ').split('\n').map(line => line.replace(/[*_`#>]/g, '').trim())
   const last = lines.filter(line => line !== '').pop() ?? ''
   if (!last.endsWith('?')) return null
-  const question = last.match(/[^.!?]*\?$/)?.[0]?.trim()
+  // A sentence ends at punctuation followed by a space, so "example.com" or "v1.2" never splits one; a small letter
+  // after it means an abbreviation, not a new sentence.
+  const question = last.split(/(?<=[.!?]["'”’)\]]*)\s+(?![a-z])/).pop()?.trim()
   return question && question.length > 3 ? question.slice(0, 240) : null
 }
 
@@ -130,6 +132,7 @@ At the end of every turn of the main conversation (never in a subagent), call th
 - left: if not done, what still has to happen and who does it, in one short sentence. If done, what was finished, in one short sentence.
 - purpose: why this chat exists, in one short sentence. Keep it steady unless the goal changed.
 - go_ahead: only when the one thing left is the user's OK for you to do one named step yourself, in this chat (merge, send, publish, run it): that step in 1-5 words, like "merge the branch". The board shows it as a button that replies "Go ahead: <step>". Leave it out when the user has to do something themselves, has to choose between options, or when you already asked in wrap_up.
+- next_step: only when not done: the user's next step here in 2 to 7 words, starting with a verb, like "pick which page to build first". It must make sense to someone who hasn't read the chat, so name the thing, never "it" or "this". If the next step is yours, say that instead, like "Claude finishes the tests". The board joins these into one summary of a group of chats.
 - background: only when you left work running in the background that will wake this chat when it ends: what it is, in 2-6 words, like "backup on the Mini". The board shows the chat as still working until it ends.
 
 Use plain words.`
