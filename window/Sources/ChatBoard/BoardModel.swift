@@ -49,16 +49,19 @@ private func mtime(_ path: String) -> Double {
     return (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
 }
 
-// The pinned band's blue. No status uses blue, and a cool frame lets the orange, purple and green bars inside stand
-// out (Mo, 2026-12-13: a gold frame made the whole band read as "your move"). The label is a darker blue on a light
-// board and a lighter one on a dark board, so it stays readable.
+// The pinned band's gold. Blue edges belong to a folded card holding the current chat, so the two never look alike
+// (Mo, 2026-12-14). Kept yellower than the orange of "your move". The label is darker on a light board, so it stays
+// readable.
 extension Color {
-    static let pinnedBlue = Color(red: 0.25, green: 0.55, blue: 0.95)
-    static let pinnedBlueText = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.40, green: 0.65, blue: 1.00, alpha: 1)
-            : NSColor(red: 0.10, green: 0.40, blue: 0.82, alpha: 1)
-    })
+    static let pinnedGold = Color(nsColor: gold(dark: (0.90, 0.71, 0.20), light: (0.83, 0.61, 0.08)))
+    static let pinnedGoldText = Color(nsColor: gold(dark: (0.95, 0.78, 0.32), light: (0.54, 0.38, 0.00)))
+
+    private static func gold(dark: (CGFloat, CGFloat, CGFloat), light: (CGFloat, CGFloat, CGFloat)) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let (red, green, blue) = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(red: red, green: green, blue: blue, alpha: 1)
+        }
+    }
 }
 
 extension Kind {

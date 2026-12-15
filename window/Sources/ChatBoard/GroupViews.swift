@@ -103,7 +103,7 @@ struct SectionHeader: View {
 struct FamilyCardView<Parent: View, Kids: View>: View {
     let block: Family.Block
     let isUnread: Bool       // a side chat is unread, which brightens the folded bar
-    let holdsCurrent: Bool
+    let holdsCurrent: Bool   // folded with the current chat inside: a blue edge, since its highlighted row is hidden
     @ViewBuilder var parent: () -> Parent
     @ViewBuilder var kids: () -> Kids
     @State private var isHovered = false
@@ -187,7 +187,7 @@ struct RenamePencil: View {
 struct GroupCardView<Rows: View>: View {
     let card: Tree.Card
     let isUnread: Bool
-    let holdsCurrent: Bool
+    let holdsCurrent: Bool   // folded with the current chat inside: a blue edge, since its highlighted row is hidden
     // The card's priority: 1 is the normal size, 0.85 low, 1.3 high.
     var scale: Double = 1
     var expanded: Bool = false

@@ -677,7 +677,7 @@ struct BoardView: View {
         case .group(let card):
             let expanded = board.isExpanded(card.id)
             draggable(
-                GroupCardView(card: card, isUnread: board.isUnread(card), holdsCurrent: board.holdsCurrent(card),
+                GroupCardView(card: card, isUnread: board.isUnread(card), holdsCurrent: !expanded && board.holdsCurrent(card),
                               scale: board.priority(of: .group(card.id)).scale, expanded: expanded,
                               isPinned: board.isPinned(group: card.id),
                               edit: groupEdit(card.id)) {
@@ -737,24 +737,24 @@ struct BoardView: View {
             case .entry(let entry):
                 entryView(entry, in: .top)
             case .pinned(let entries):
-                // The pinned chats and cards share one blue-edged panel under a "Pinned" label, so the band stands out
-                // from the rest of the board (Mo, 2026-12-13, picked the border plus label, then blue over gold).
+                // The pinned chats and cards share one gold-edged panel under a "Pinned" label, so the band stands out
+                // from the rest of the board (Mo, 2026-12-13, border plus label; gold since 2026-12-14, see Color.pinnedGold).
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Image(systemName: "pin.fill").font(.system(size: 10))
                         Text("Pinned · \(entries.count)").font(.system(size: 12, weight: .semibold))
                     }
-                    .foregroundStyle(Color.pinnedBlueText)
+                    .foregroundStyle(Color.pinnedGoldText)
                     .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Color.pinnedBlue.opacity(0.45)).frame(height: 0.5).padding(.horizontal, 4) }
+                    .overlay(alignment: .bottom) { Rectangle().fill(Color.pinnedGold.opacity(0.45)).frame(height: 0.5).padding(.horizontal, 4) }
                     ForEach(entries, id: \.key) { entry in
                         entryView(entry, in: .pinned)
                     }
                 }
                 .padding(3)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.03)))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.pinnedBlue, lineWidth: 1.5))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.pinnedGold, lineWidth: 1.5))
                 .padding(.bottom, 8)
             }
         }
