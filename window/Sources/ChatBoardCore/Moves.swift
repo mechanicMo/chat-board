@@ -103,10 +103,14 @@ public enum Moves {
         return layout
     }
 
+    // Changes only what the card is called. Chat titles stay as they are, and the old names keep collecting chats.
     public static func rename(_ start: BoardLayout, group: String, to name: String) -> BoardLayout {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, start.groups[group] != nil else { return start }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let old = start.groups[group], old.name != trimmed else { return start }
         var layout = start
+        let former = (old.formerNames ?? []) + [old.name]
+        var seen = Set([TitleParse.key(trimmed)])
+        layout.groups[group]!.formerNames = former.filter { seen.insert(TitleParse.key($0)).inserted }
         layout.groups[group]!.name = trimmed
         layout.groups[group]!.isManual = true
         return layout

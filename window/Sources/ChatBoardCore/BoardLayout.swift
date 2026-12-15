@@ -55,12 +55,17 @@ public struct ProjectGroup: Codable, Equatable, Sendable {
     public var chats: [String]
     // Made, renamed or added to by hand. Auto groups dissolve below two chats; manual ones stay until empty.
     public var isManual: Bool
+    // The names this group had before the person renamed it. Chats are filed by the project in their title, so a
+    // renamed group still collects the chats of the project it was made for (Mo, 2026-12-14). Optional, because a
+    // layout.json saved before this has no key for it.
+    public var formerNames: [String]?
 
-    public init(id: String, name: String, chats: [String] = [], isManual: Bool = false) {
+    public init(id: String, name: String, chats: [String] = [], isManual: Bool = false, formerNames: [String]? = nil) {
         self.id = id
         self.name = name
         self.chats = chats
         self.isManual = isManual
+        self.formerNames = formerNames
     }
 }
 

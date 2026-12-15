@@ -119,8 +119,11 @@ public enum AutoFile {
         long == short || long.hasPrefix(short + " ")
     }
 
-    // A group that is on the board and whose name matches the project, then one the project extends, then one named
-    // like the chat's folder. Groups in the chat's own section win a tie.
+    // What a group was called before the person renamed it, for matching.
+    static func former(_ group: ProjectGroup) -> [String] { (group.formerNames ?? []).map(TitleParse.key) }
+
+    // A group that is on the board and whose name (now, or before a rename) matches the project, then one the project
+    // extends, then one named like the chat's folder. Groups in the chat's own section win a tie.
     static func matchGroup(_ project: String?, folder: String, preferring section: String?, in layout: BoardLayout) -> String? {
         let shown = layout.groups.values.filter { layout.container(of: .group($0.id)) != nil }
         let ordered = shown.sorted { a, b in
@@ -131,10 +134,13 @@ public enum AutoFile {
         let key = project.map(TitleParse.key)
         if let key {
             if let exact = ordered.first(where: { TitleParse.key($0.name) == key }) { return exact.id }
+            if let renamed = ordered.first(where: { former($0).contains(key) }) { return renamed.id }
             if let extended = ordered.first(where: { covers(TitleParse.key($0.name), key) }) { return extended.id }
+            if let renamed = ordered.first(where: { former($0).contains { covers($0, key) } }) { return renamed.id }
         }
         let folderKey = TitleParse.key(folder)
-        if !folderKey.isEmpty, let byFolder = ordered.first(where: { TitleParse.key($0.name) == folderKey }) {
+        if !folderKey.isEmpty, let byFolder = ordered.first(where: { TitleParse.key($0.name) == folderKey })
+            ?? ordered.first(where: { former($0).contains(folderKey) }) {
             return byFolder.id
         }
         return nil

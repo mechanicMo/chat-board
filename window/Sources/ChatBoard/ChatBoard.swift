@@ -538,7 +538,7 @@ struct TitleField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("Chat name", text: $text, axis: .vertical)
+        TextField("Name", text: $text, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: size))
             .lineLimit(1...3)
@@ -550,7 +550,18 @@ struct TitleField: View {
             .padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: .textBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: 1.5))
-            .onAppear { focused = true }
+            // The panel can already have the keyboard when the field is drawn, and a focus asked for that early is
+            // sometimes dropped: the field then looked ready but took no typing. Ask until it has the cursor.
+            .task {
+                for _ in 0..<20 {
+                    if NSApp.windows.contains(where: { $0.isKeyWindow && $0.firstResponder is NSText }) { return }
+                    focused = false
+                    await Task.yield()
+                    focused = true
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if Task.isCancelled { return }
+                }
+            }
             // The panel only takes the keyboard a moment after the field appears, so ask again once it has.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in focused = true }
     }
@@ -664,14 +675,15 @@ struct BoardView: View {
             draggable(
                 GroupCardView(card: card, isUnread: board.isUnread(card), holdsCurrent: board.holdsCurrent(card),
                               scale: board.priority(of: .group(card.id)).scale, expanded: expanded,
-                              isPinned: board.isPinned(group: card.id)) {
+                              isPinned: board.isPinned(group: card.id),
+                              edit: groupEdit(card.id)) {
                     cardRows(card)
                 }
                     .background(reportHit("group:" + card.id))
                     .contextMenu {
                         Button("Open project") { board.openProject(card.id) }
                         Button(expanded ? "Fold here" : "Expand here") { board.toggleExpanded(card.id) }
-                        Button("Rename group...") { board.renameGroup(card.id) }
+                        Button("Rename group") { board.renameGroup(card.id) }
                         Button("Ungroup") { board.ungroup(card.id) }
                         if board.isPinned(group: card.id) {
                             Button("Unpin") { board.unpin(group: card.id) }
@@ -684,6 +696,11 @@ struct BoardView: View {
                     .padding(.vertical, 2),
                 .group(card.id), in: container)
         }
+    }
+
+    private func groupEdit(_ id: String) -> GroupEdit {
+        GroupEdit(id: id, text: board.isEditing(group: id) ? $board.editText : nil,
+                  onCommit: { board.commitRename() }, onCancel: { board.cancelRename() })
     }
 
     private static func node(_ entry: Tree.Entry) -> Node {
@@ -932,7 +949,8 @@ struct BoardView: View {
             // Pinned: everything above the scrolling list stays put while it scrolls.
             if let card {
                 ProjectHeader(card: card, sectionName: board.openSectionName, total: board.chats.count,
-                              questionElsewhere: board.questionElsewhere)
+                              questionElsewhere: board.questionElsewhere, edit: groupEdit(card.id))
+                    .contextMenu { Button("Rename group") { board.renameGroup(card.id) } }
             } else {
                 boardHeader
             }
@@ -1500,21 +1518,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 returnFocusToClaude(from: clickPanel)
             }
         }
-        // Renaming a group asks in a small dialog. The board takes the keyboard for it, then hands it back to Claude.
-        board.askName = { [weak clickPanel] heading, current in
-            let alert = NSAlert()
-            alert.messageText = heading
-            alert.addButton(withTitle: "Rename")
-            alert.addButton(withTitle: "Cancel")
-            let field = NSTextField(string: current)
-            field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
-            alert.accessoryView = field
-            alert.window.initialFirstResponder = field
-            NSApp.activate(ignoringOtherApps: true)
-            let answer = alert.runModal()
-            returnFocusToClaude(from: clickPanel)
-            return answer == .alertFirstButtonReturn ? field.stringValue : nil
-        }
         // Searching gives the board the keyboard; closing the search gives it back to Claude.
         board.onSearchChange = { [weak clickPanel] searching in
             guard let clickPanel else { return }
@@ -1671,6 +1674,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "selected": board.selected,
             "notice": board.notice.text ?? "",
             "panelIsKey": panel.isKeyWindow,
+            "editText": board.editText,
+            "typingInField": panel.firstResponder is NSText,
             "rows": shown.map { chat -> [String: Any] in
                 ["id": chat.id, "localId": chat.localId, "title": chat.title, "depth": chat.depth,
                  "frame": board.rowsInWindow[chat.id].map(screen) ?? []]

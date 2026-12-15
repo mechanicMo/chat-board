@@ -156,6 +156,31 @@ struct FamilyCardView<Parent: View, Kids: View>: View {
     }
 }
 
+// Renaming a project in place: the field's text while its name is being edited (nil otherwise), and what Return and
+// Esc do.
+struct GroupEdit {
+    let id: String
+    let text: Binding<String>?
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+}
+
+// Shown beside a project's name while the pointer is on it. The panel catches the click ("rename:<id>").
+struct RenamePencil: View {
+    let id: String
+    let size: Double
+
+    var body: some View {
+        Image(systemName: "pencil")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: size * 1.7, height: size * 1.7)
+            .contentShape(Rectangle())
+            .help("Rename this group")
+            .background(reportHit("rename:" + id))
+    }
+}
+
 // A project card. A click anywhere on it folds or opens it in place (the up/down arrow left of the name shows which),
 // showing its chats inside the card like a section; only the right arrow opens the project's own page (Mo, 2026-11-14).
 // Folded, it shows the chat that needs the person most.
@@ -168,6 +193,8 @@ struct GroupCardView<Rows: View>: View {
     var expanded: Bool = false
     // Pinned to the top of the board: a pin beside the count.
     var isPinned: Bool = false
+    // Renaming the card in place.
+    var edit: GroupEdit? = nil
     // What the count says the card holds: "tasks" for a project, "chats" for a parent and its side chats.
     var noun: String = "task"
     var openHelp: String = "Open this project on its own"
@@ -189,10 +216,16 @@ struct GroupCardView<Rows: View>: View {
                 arrow(expanded ? "chevron.up" : "chevron.down")
                     .help(expanded ? "Fold this project back" : "Show this project's chats here")
                     .padding(.leading, -4)
-                Text(card.name)
-                    .font(.system(size: 16 * scale, weight: isUnread ? .bold : .regular))
-                    .foregroundStyle(Color.primary.opacity(isUnread ? 1 : 0.62))
-                    .lineLimit(1)
+                if let edit, let text = edit.text {
+                    TitleField(text: text, size: 16 * scale, onCommit: edit.onCommit, onCancel: edit.onCancel)
+                        .background(reportHit("editing:group:" + edit.id))
+                } else {
+                    Text(card.name)
+                        .font(.system(size: 16 * scale, weight: isUnread ? .bold : .regular))
+                        .foregroundStyle(Color.primary.opacity(isUnread ? 1 : 0.62))
+                        .lineLimit(1)
+                    if let edit { RenamePencil(id: edit.id, size: 11 * scale).opacity(isHovered ? 1 : 0) }
+                }
                 Spacer(minLength: 4)
                 if isUnread, let lead = card.lead { Circle().fill(lead.kind.color).frame(width: 8 * scale, height: 8 * scale) }
                 if isPinned {
@@ -246,6 +279,8 @@ struct ProjectHeader: View {
     let sectionName: String?
     let total: Int
     let questionElsewhere: Bool
+    let edit: GroupEdit
+    @State private var isHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -280,11 +315,21 @@ struct ProjectHeader: View {
             .padding(.horizontal, 2)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(card.name).font(.system(size: 20, weight: .bold)).lineLimit(1)
+                if let text = edit.text {
+                    TitleField(text: text, size: 20, onCommit: edit.onCommit, onCancel: edit.onCancel)
+                        .background(reportHit("editing:group:" + edit.id))
+                } else {
+                    HStack(spacing: 6) {
+                        Text(card.name).font(.system(size: 20, weight: .bold)).lineLimit(1)
+                        RenamePencil(id: edit.id, size: 13).opacity(isHovered ? 1 : 0)
+                    }
+                }
                 StatusBar(counts: card.counts, height: 6)
             }
             .padding(.horizontal, 2)
         }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
     }
 }
 

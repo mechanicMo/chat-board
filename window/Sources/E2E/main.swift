@@ -92,6 +92,9 @@ struct BoardState {
     func hit(_ prefix: String) -> (key: String, frame: CGRect)? {
         hits.filter { $0.key.hasPrefix(prefix) && !$0.value.isNull }.sorted { $0.value.minY < $1.value.minY }.first.map { ($0.key, $0.value) }
     }
+    var editText: String { raw["editText"] as? String ?? "" }
+    var typingInField: Bool { raw["typingInField"] as? Bool ?? false }
+    var panelIsKey: Bool { raw["panelIsKey"] as? Bool ?? false }
     var openGroup: String { raw["openGroup"] as? String ?? "" }
     // Which chats the board lists: "chat", "code" or "both"; and how many regular chats the merged view leaves out.
     var showing: String { raw["showing"] as? String ?? "" }
@@ -922,6 +925,69 @@ func groupName(_ id: String) -> String {
 func looseOnBoard() -> [Row] {
     let containers = savedLayout().containers
     return board().rows.filter { $0.depth == 0 && containers[$0.id] == "top" }
+}
+
+// The pencil beside a card's name shows while the pointer is on the card, so the pointer goes there first.
+test("groups", "the pencil on a card edits its name in place, and the keyboard goes back to Claude") {
+    guard let card = board().hit("group:") else { throw Failure(message: "no project card on the board") }
+    let id = String(card.key.dropFirst(6)), old = groupName(id), wasFolded = savedFolded().contains(id)
+    let titles = Set(board().rows.map(\.title))
+    mouse(.mouseMoved, onName(card.frame)); pause(0.4)
+    guard let pencil = board().hit("rename:" + id) else { throw Failure(message: "no pencil on the card") }
+    try click(center(pencil.frame))
+    try check(waitFor(3) { board().hit("editing:group:" + id) != nil && board().typingInField }, "the card's name didn't turn into a field")
+    let before = board(); let start = "at first key=\(before.panelIsKey) field=\(before.typingInField) text=\(before.editText)"
+    try type("zz"); pause(0.3)
+    let after = board(); let seen = start + ", after typing key=\(after.panelIsKey) field=\(after.typingInField) text=\(after.editText)"
+    // A click in the field stays in the field.
+    if let field = board().hit("editing:group:" + id) { try click(center(field.frame)) }
+    try check(board().hit("editing:group:" + id) != nil, "a click in the field closed it")
+    try press(.returnKey)
+    try check(waitFor(3) { groupName(id) != old && groupName(id).contains("zz") }, "the name is still \(groupName(id)); \(seen)")
+    try check(savedFolded().contains(id) == wasFolded, "renaming folded or opened the card")
+    try check(Set(board().rows.map(\.title)) == titles, "renaming the group changed its chats' titles")
+    try assertTypingGoesToStandIn("after renaming a group")
+}
+
+test("groups", "Rename group from the right-click menu, then Esc, changes nothing") {
+    guard let card = board().hit("group:") else { throw Failure(message: "no project card on the board") }
+    let id = String(card.key.dropFirst(6)), old = groupName(id)
+    try rightClick(onName(card.frame))
+    try pressMenuItem("Rename group")
+    try check(waitFor(3) { board().hit("editing:group:" + id) != nil && board().typingInField }, "the card's name didn't turn into a field")
+    let before = board(); let start = "at first key=\(before.panelIsKey) field=\(before.typingInField) text=\(before.editText)"
+    try type("zz"); pause(0.3)
+    let after = board(); let seen = start + ", after typing key=\(after.panelIsKey) field=\(after.typingInField) text=\(after.editText)"
+    try press(.escape)
+    try check(waitFor(3) { board().hit("editing:group:" + id) == nil }, "Esc didn't close the field")
+    try check(groupName(id) == old, "Esc saved \(groupName(id)); \(seen)")
+    try assertTypingGoesToStandIn("after cancelling a rename")
+}
+
+test("groups", "Rename chat puts the cursor in the chat's title, and Esc leaves it alone") {
+    guard let row = board().rows.first else { throw Failure(message: "no chat on the board") }
+    try rightClick(center(row.frame))
+    try pressMenuItem("Rename chat")
+    try check(waitFor(3) { board().typingInField }, "the title never got the cursor")
+    try type("zz")
+    try check(waitFor(2) { board().editText.contains("zz") }, "typing didn't reach the title")
+    try press(.escape)
+    try check(waitFor(3) { board().editText.isEmpty }, "Esc didn't close the field")
+    try assertTypingGoesToStandIn("after cancelling a chat rename")
+}
+
+test("groups", "a project's own page renames it too") {
+    let id = try openFirstCard()
+    let old = groupName(id)
+    guard let pencil = board().hit("rename:" + id) else { throw Failure(message: "no pencil on the project page") }
+    mouse(.mouseMoved, center(pencil.frame)); pause(0.4)
+    try click(center(pencil.frame))
+    try check(waitFor(3) { board().hit("editing:group:" + id) != nil && board().typingInField }, "the name didn't turn into a field")
+    let before = board(); let start = "at first key=\(before.panelIsKey) field=\(before.typingInField) text=\(before.editText)"
+    try type("dd"); pause(0.3)
+    let after = board(); let seen = start + ", after typing key=\(after.panelIsKey) field=\(after.typingInField) text=\(after.editText)"
+    try press(.returnKey)
+    try check(waitFor(3) { groupName(id) != old && groupName(id).contains("dd") }, "the name is still \(groupName(id)); \(seen)")
 }
 
 test("groups", "a folded card hides its chats, and opening it brings them back") {

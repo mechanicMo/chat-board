@@ -44,7 +44,7 @@ You can move anything by dragging it:
 - Drag sections and cards the same way.
 - On a project page, hold a dragged chat on the banner for half a second. The board goes back to all chats, and you can drop it anywhere.
 
-Right-click has the same moves: Move to, New group with, Rename group and Ungroup. Anything you move by hand stays where you put it, and the board never files it again.
+Right-click has the same moves: Move to, New group with, Rename group and Ungroup. The pencil beside a card's name renames it too. Only the card's name changes: its chats keep their titles, and new chats of the same project still join it. Anything you move by hand stays where you put it, and the board never files it again.
 
 ## How it works
 

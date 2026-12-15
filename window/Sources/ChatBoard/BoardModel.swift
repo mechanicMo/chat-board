@@ -442,12 +442,26 @@ final class BoardModel: ObservableObject {
         apply(Moves.ungroup(layout, id))
     }
 
-    // Set by the app: asks for a new name under the given heading. Nil when the person cancels.
-    var askName: (_ heading: String, _ current: String) -> String? = { _, _ in nil }
-
+    // The card's name (or the project page's) turns into a text field, the way a chat's title does (Mo, 2026-12-14).
+    // Only the card's name changes: the chats inside keep their titles.
     func renameGroup(_ id: String) {
-        guard let current = layout.groups[id]?.name, let name = askName("Rename group", current) else { return }
-        apply(Moves.rename(layout, group: id, to: name))
+        guard let current = layout.groups[id]?.name else { return }
+        if editingId != nil { commitRename() }
+        endSearch()
+        editText = current
+        editingId = Self.groupEdit + id
+        onEditChange(true)
+    }
+
+    private static let groupEdit = "group:"
+    func isEditing(group id: String) -> Bool { editingId == Self.groupEdit + id }
+
+    private func submitEdit(_ id: String, typed: String) {
+        if id.hasPrefix(Self.groupEdit) {
+            apply(Moves.rename(layout, group: String(id.dropFirst(Self.groupEdit.count)), to: typed))
+        } else if let chat = chats.first(where: { $0.id == id }) {
+            submitRename(chat, typed: typed)
+        }
     }
 
     // Where the Move to menu can send a chat: each group and section with its name, plus the top level.
@@ -539,7 +553,7 @@ final class BoardModel: ObservableObject {
     func click(at point: CGPoint) -> Bool {
         // A click inside the title being edited stays in the field; a click anywhere else saves it first.
         if let id = editingId {
-            if rowsInWindow[id]?.contains(point) == true { return false }
+            if (rowsInWindow[id] ?? hitsInWindow["editing:" + id])?.contains(point) == true { return false }
             commitRename()
         }
         // A question's button sits inside its chat's row, so it is checked first.
@@ -561,7 +575,8 @@ final class BoardModel: ObservableObject {
         // anywhere else on the card folds or opens it in place (Mo, 2026-11-14).
         guard !isSearching, let hit = hitsInWindow.filter({ $0.value.contains(point) })
                 .min(by: { $0.value.width * $0.value.height < $1.value.width * $1.value.height })?.key else { return false }
-        if hit.hasPrefix("open:") { openProject(String(hit.dropFirst(5))) }
+        if hit.hasPrefix("rename:") { renameGroup(String(hit.dropFirst(7))) }
+        else if hit.hasPrefix("open:") { openProject(String(hit.dropFirst(5))) }
         else if hit.hasPrefix("group:") { toggleExpanded(String(hit.dropFirst(6))) }
         else if hit.hasPrefix("family:") { toggleFamily(String(hit.dropFirst(7))) }
         else if hit.hasPrefix("section:") { toggleSection(String(hit.dropFirst(8))) }
@@ -850,7 +865,7 @@ final class BoardModel: ObservableObject {
 
     // MARK: Rename a chat in place
 
-    // The chat whose title is being edited on the board, and the text in its field.
+    // What is being renamed on the board (a chat's id, or "group:<id>" for a card), and the text in its field.
     @Published private(set) var editingId: String?
     @Published var editText = ""
     // Set by the app: gives the board the keyboard while a title is edited, and hands it back to Claude after.
@@ -870,7 +885,7 @@ final class BoardModel: ObservableObject {
         guard let id = editingId else { return }
         let typed = editText
         finishEditing(handBack: true)
-        if let chat = chats.first(where: { $0.id == id }) { submitRename(chat, typed: typed) }
+        submitEdit(id, typed: typed)
     }
 
     func cancelRename() {
@@ -884,7 +899,7 @@ final class BoardModel: ObservableObject {
         guard let id = editingId else { return }
         let typed = editText
         finishEditing(handBack: false)
-        if let chat = chats.first(where: { $0.id == id }) { submitRename(chat, typed: typed) }
+        submitEdit(id, typed: typed)
     }
 
     private func finishEditing(handBack: Bool) {
