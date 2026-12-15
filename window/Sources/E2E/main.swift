@@ -1269,6 +1269,57 @@ test("undo", "folding a card isn't a step: undo reverses the move before it and 
     try click(onName(again))
 }
 
+// Everything undo covers, as saved: where things sit, the pins, the priorities and the groups with their names.
+func wholeLayout() -> String {
+    guard let saved = json(shareDir + "/layout.json") else { return "" }
+    let parts = ["top", "pinned", "priorities", "groups"].reduce(into: [String: Any]()) { $0[$1] = saved[$1] }
+    let data = try? JSONSerialization.data(withJSONObject: parts, options: .sortedKeys)
+    return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+}
+
+// Makes one change, then undoes, redoes and undoes it with the buttons, comparing the whole saved layout each time.
+func undoRoundTrip(_ what: String, _ change: () throws -> Void) throws {
+    let before = wholeLayout()
+    try change()
+    try check(waitFor(3) { wholeLayout() != before }, "\(what): nothing changed")
+    pause(0.5)
+    let after = wholeLayout()
+    try pressHit("undo")
+    try check(waitFor(3) { wholeLayout() == before }, "\(what): undo left something different")
+    try pressHit("redo")
+    try check(waitFor(3) { wholeLayout() == after }, "\(what): redo left something different")
+    try pressHit("undo")
+    try check(waitFor(3) { wholeLayout() == before }, "\(what): the second undo left something different")
+}
+
+func firstCard() throws -> (id: String, name: CGPoint) {
+    guard let card = board().hit("group:") else { throw Failure(message: "no project card on the board") }
+    return (String(card.key.dropFirst(6)), onName(card.frame))
+}
+
+test("undo", "pinning a card, from its menu") {
+    try undoRoundTrip("pin") { try rightClick(try firstCard().name); try pressMenuItem("Pin to top") }
+}
+
+test("undo", "setting a card's priority, from its menu") {
+    try undoRoundTrip("priority") { try rightClick(try firstCard().name); try pressMenuItem("Priority"); try pressMenuItem("High") }
+}
+
+test("undo", "ungrouping a card, from its menu") {
+    try undoRoundTrip("ungroup") { try rightClick(try firstCard().name); try pressMenuItem("Ungroup") }
+}
+
+test("undo", "renaming a group in place") {
+    try undoRoundTrip("rename group") {
+        let card = try firstCard()
+        try rightClick(card.name)
+        try pressMenuItem("Rename group")
+        try check(waitFor(3) { board().hit("editing:group:" + card.id) != nil && board().typingInField }, "the name didn't turn into a field")
+        try type("zz"); pause(0.3)
+        try press(.returnKey)
+    }
+}
+
 test("config", "an unreadable config.json hides every chat and says so, and fixing it brings them back") {
     let path = shareDir + "/config.json"
     try "{ not json".write(toFile: path, atomically: true, encoding: .utf8)
