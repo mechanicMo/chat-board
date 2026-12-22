@@ -46,6 +46,13 @@ private func chat(_ id: String, _ kind: Kind = .working, depth: Int = 0) -> Chat
         #expect(!Family.isFolded("p", childCount: 1, layout: Moves.toggleFamily(folded, parent: "p", childCount: 1)))
     }
 
+    @Test func aTitleClickShowsSideChatsAndFoldsThemOnlyFromInsideTheChat() {
+        #expect(Family.titleClickToggles(folded: true, parentInFront: false))
+        #expect(Family.titleClickToggles(folded: true, parentInFront: true))
+        #expect(Family.titleClickToggles(folded: false, parentInFront: true))
+        #expect(!Family.titleClickToggles(folded: false, parentInFront: false))
+    }
+
     @Test func splitsACardsFlatListBackIntoFamilies() {
         let list = [chat("a"), chat("a1", depth: 1), chat("a2", depth: 1), chat("b"), chat("c"), chat("c1", depth: 1)]
         let blocks = Family.split(list, layout: empty)

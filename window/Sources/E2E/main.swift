@@ -1053,6 +1053,42 @@ test("groups", "clicking a card folds it and opens it again, without leaving the
     try check(waitFor(3) { savedFolded().contains(id) == wasFolded }, "a second click didn't put the card back")
 }
 
+test("groups", "clicking the title of a chat with side chats opens and folds them, and going to it never folds them") {
+    // Which side chats show: the depth 1 rows right under the parent's row.
+    func kids(_ id: String) -> Int {
+        let rows = board().rows
+        guard let at = rows.firstIndex(where: { $0.id == id }) else { return -1 }
+        return rows[(at + 1)...].prefix { $0.depth > 0 }.count
+    }
+    func clickRow(_ id: String) throws {
+        let opened = openedLinks().count
+        guard let row = board().rows.first(where: { $0.id == id }) else { throw Failure(message: "the chat left the board") }
+        try click(center(try scrollIntoView(row.title) { board().rows.first { $0.id == id }?.frame }))
+        try check(waitFor(2) { openedLinks().count > opened }, "clicking \(row.title) didn't open it")
+        try check(openedLinks().last?.hasSuffix(row.localId) == true, "opened \(openedLinks().last ?? "") for \(row.title)")
+        pause(0.5)
+    }
+    guard let family = board().hit("family:") else { throw Failure(message: "no chat with side chats on the board") }
+    let id = String(family.key.dropFirst(7))
+    guard let other = board().rows.first(where: { $0.depth == 0 && board().hits["family:" + $0.id] == nil }) else {
+        throw Failure(message: "no chat without side chats on the board")
+    }
+    let shownBefore = kids(id) > 0
+    try clickRow(other.id)
+    if !shownBefore { try clickRow(id); try check(kids(id) > 0, "clicking the title didn't show the side chats"); try clickRow(other.id) }
+    try clickRow(id)
+    try check(kids(id) > 0, "going to the chat folded its side chats")
+    try clickRow(id)
+    try check(kids(id) == 0, "a click on the title of the open chat didn't fold its side chats")
+    try clickRow(id)
+    try check(kids(id) > 0, "another click didn't show them again")
+    try clickRow(id)
+    try clickRow(other.id)
+    try clickRow(id)
+    try check(kids(id) > 0, "going to a folded chat didn't show its side chats")
+    if !shownBefore { try clickRow(id) }
+}
+
 test("groups", "the right arrow opens its project, and the banner goes back") {
     let before = board().rows.count
     _ = try openFirstCard()

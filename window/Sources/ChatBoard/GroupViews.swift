@@ -99,7 +99,8 @@ struct SectionHeader: View {
 
 // A parent chat and its side chats: a card like a project card, but led by the parent's own row, always shown in full.
 // The arrow right of it (with the side chat count under it) folds the side chats away to a status bar of them, or shows
-// them under the parent, smaller and set in so they read as its children. Clicks: BoardModel.click ("family:<id>").
+// them under the parent, smaller and set in so they read as its children. Clicks: BoardModel.click ("family:<id>");
+// a click on the parent's title opens that chat and shows its side chats, or folds them when it is already in front.
 struct FamilyCardView<Parent: View, Kids: View>: View {
     let block: Family.Block
     let isUnread: Bool       // a side chat is unread, which brightens the folded bar

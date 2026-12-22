@@ -378,10 +378,16 @@ final class BoardModel: ObservableObject {
 
     // A parent chat and its side chats, folded or open under it (Family).
     func family(_ parent: Chat, children: [Chat]) -> Family.Block { Family.block(parent, children: children, layout: layout) }
-    func toggleFamily(_ parentId: String) {
-        let count = Tree.children(of: chats)[chats.first { $0.id == parentId }?.localId ?? ""]?.count ?? 0
-        apply(Moves.toggleFamily(layout, parent: parentId, childCount: count), undo: nil)
+    private func sideChatCount(_ parentId: String) -> Int {
+        Tree.children(of: chats)[chats.first { $0.id == parentId }?.localId ?? ""]?.count ?? 0
     }
+    private func isFamilyFolded(_ parentId: String) -> Bool {
+        Family.isFolded(parentId, childCount: sideChatCount(parentId), layout: layout)
+    }
+    func toggleFamily(_ parentId: String) {
+        apply(Moves.toggleFamily(layout, parent: parentId, childCount: sideChatCount(parentId)), undo: nil)
+    }
+    private var claudeInFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AppDelegate.claude }
 
     // Pinned chats sit in their own band at the top of the board (Mo, 2026-12-01).
     func isPinned(_ chat: Chat) -> Bool { layout.isPinned(chat.id) }
@@ -674,6 +680,11 @@ final class BoardModel: ObservableObject {
         }
         if let id = rowsInWindow.first(where: { $0.value.contains(point) })?.key,
            let chat = chats.first(where: { $0.id == id }) {
+            // Read before open(), which makes this chat the current one. Only a drawn family card reports a frame.
+            if !isSearching, hitsInWindow["family:" + id] != nil,
+               Family.titleClickToggles(folded: isFamilyFolded(id), parentInFront: id == currentId && claudeInFront) {
+                toggleFamily(id)
+            }
             endSearch()
             open(chat)
             return true

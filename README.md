@@ -11,7 +11,7 @@ Chat Board fixes that. It's a window that sits to the left of the Claude app and
 
 ![Chat Board with made-up chats](docs/board.png)
 
-Chats you haven't looked at since they finished are bright, and ones you've read are dimmed. Side sessions sit indented under the chat that started them. Click a chat to open it. Right-click it to archive it, or pick Rename chat to edit its title right on the board (Return saves, Esc cancels). The new name is the same title Claude's sidebar shows. The window and Claude always fill the screen together: drag one wider and the other shrinks to match. It comes forward with Claude and stays on screen when you switch to another app, sitting underneath that app's windows instead of over them. It goes away only when Claude is hidden or quit.
+Chats you haven't looked at since they finished are bright, and ones you've read are dimmed. Side sessions sit indented under the chat that started them. Click a chat to open it. Clicking a chat that has side sessions also shows them, and clicking it again folds them away. Right-click it to archive it, or pick Rename chat to edit its title right on the board (Return saves, Esc cancels). The new name is the same title Claude's sidebar shows. The window and Claude always fill the screen together: drag one wider and the other shrinks to match. It comes forward with Claude and stays on screen when you switch to another app, sitting underneath that app's windows instead of over them. It goes away only when Claude is hidden or quit.
 
 A few things help when the board isn't in front of you, or when a chat has been sitting a while:
 

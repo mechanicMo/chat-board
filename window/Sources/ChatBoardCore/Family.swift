@@ -35,6 +35,10 @@ public enum Family {
         return blocks.map { block($0.0, children: $0.1, layout: layout) }
     }
 
+    // Whether a click on the parent's title also folds or opens its side chats (Mo, 2026-12-22). It always shows folded
+    // ones. It folds open ones only when the parent is already in front, so going to a chat never hides its side chats.
+    public static func titleClickToggles(folded: Bool, parentInFront: Bool) -> Bool { folded || parentInFront }
+
     // The chat rows a family puts on screen, top to bottom: the parent always, its side chats unless folded.
     public static func rows(_ block: Block) -> [Chat] { block.folded ? [block.parent] : [block.parent] + block.children }
 }
